@@ -62,6 +62,9 @@ export type StageOptions = {
   who: DanceWho;
 };
 
+/** Space kept around pictures, in layout units (u). layout.ts uses it too. */
+export const PICTURE_MARGIN = { top: 7, side: 2.5 };
+
 export type DanceWho = 'singers-more' | 'singers-only' | 'everyone';
 
 /**
@@ -96,6 +99,10 @@ export function drawCharacterStage(
 
   const slotW = (r.w - u * 4) / cast.length;
   const slotH = floorY - r.y - u * 3;
+  // Breathing room around each picture: space above for jumps and lifts,
+  // and a gap at the sides so art never touches the panel edge or a neighbour.
+  const ART_TOP = u * PICTURE_MARGIN.top;
+  const ART_SIDE = u * PICTURE_MARGIN.side;
 
   // Where we are in the music: quarter-note beats (following tempo changes),
   // the tempo now, and the beats per bar from the time signature.
@@ -129,8 +136,9 @@ export function drawCharacterStage(
     if (st.character) {
       const img = st.character;
       // As tall as the stage allows (the stage widens to fit, see layout.ts).
-      const maxW = Math.min(r.w - u * 2, slotW * 1.05); // no overlapping neighbours
-      const scale = Math.min(maxW / img.width, (slotH * 0.96) / img.height);
+      const maxW = slotW - ART_SIDE * 2;
+      const maxH = floorY - r.y - ART_TOP;
+      const scale = Math.min(maxW / img.width, maxH / img.height);
       const dw = img.width * scale;
       const dh = img.height * scale;
       ctx.drawImage(img, -dw / 2, -dh, dw, dh);

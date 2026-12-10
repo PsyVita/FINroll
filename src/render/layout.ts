@@ -17,6 +17,8 @@
 //  │  A   │e│            │  B   │
 //  └──────┴─────────────┴──────┘
 
+import { PICTURE_MARGIN } from './characterStage';
+
 export type Rect = { x: number; y: number; w: number; h: number };
 
 /** Where the singers' stage goes: beside/below the roll, both sides (duet), or nowhere. */
@@ -46,6 +48,8 @@ export function computeLayout(
   stageLayout: StageLayout,
   artAspect = 0,
   size: StageSize = 'fit',
+  /** How many pictures share one stage (for their side margins). */
+  artCount = 1,
 ): Layout {
   const u = Math.min(w, h) / 100;
   const portrait = h > w * 1.2;
@@ -53,13 +57,17 @@ export function computeLayout(
 
   // Column width (share of w) the art needs to stand at full height:
   // art height ≈ stage height minus name tag and margins (~9u).
+  // Height a picture gets: stage minus name tag (5u) and the top margin;
+  // width adds the side margins of each picture plus the floor inset (4u).
+  const artH = (stageH: number) => stageH - u * (5 + PICTURE_MARGIN.top);
+  const sideRoom = u * (4 + 2 * PICTURE_MARGIN.side * Math.max(1, artCount));
   const fitArt = (stageH: number, min: number, max: number) =>
     size === 'slim'
       ? min
       : size === 'wide'
         ? max
         : artAspect > 0
-          ? Math.min(max, Math.max(min, (artAspect * (stageH - u * 9) + u * 6) / w))
+          ? Math.min(max, Math.max(min, (artAspect * artH(stageH) + sideRoom) / w))
           : min;
 
   let rollArea: Rect;

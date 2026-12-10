@@ -55,7 +55,14 @@ export function drawClassicRoll(ctx: Ctx2D, scene: Scene, s: RenderSettings, t: 
       ? Math.max(0, ...cast.map(aspectOf))
       : cast.reduce((sum, st) => sum + (aspectOf(st) || 0.5), 0) *
         (cast.some((st) => st.character) ? 1 : 0);
-  const L = computeLayout(w, h, stageLayout, artAspect, s.stageSize ?? 'fit');
+  const L = computeLayout(
+    w,
+    h,
+    stageLayout,
+    artAspect,
+    s.stageSize ?? 'fit',
+    stageLayout === 'duet' ? 1 : cast.length,
+  );
   const { u, roll, keys, playX } = L;
   const lyricStyle = s.lyricStyle ?? 'below';
   const noteHeight = lyricStyle === 'inside' ? NOTE_HEIGHT.withText : NOTE_HEIGHT.slim;
