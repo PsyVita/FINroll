@@ -481,3 +481,20 @@ button.primary {
 .vocal-help p {
   margin: 6px 0;
 }
+
+.knobs {
+  margin: 6px 0 2px;
+  padding: 6px 8px 8px;
+  border-left: 3px solid var(--line, #c9d1dc);
+}
+.knob span {
+  display: flex;
+  justify-content: space-between;
+}
+.knob output {
+  font-variant-numeric: tabular-nums;
+}
+.knob input[type='range'] {
+  width: 100%;
+  accent-color: #0078bf;
+}

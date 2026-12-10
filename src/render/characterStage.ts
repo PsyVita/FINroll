@@ -7,7 +7,7 @@
 
 import { BLICKS_PER_QUARTER } from '../core/svp/types';
 import { bpmAt, secondsToBlicks } from '../core/timeline';
-import { dancePose, type DanceStyle } from './dance';
+import { dancePose, type BeatParams, type DanceStyle, type Pose } from './dance';
 import type { Ctx2D } from './engine';
 import type { Rect } from './layout';
 import { FONT, halftone, INK_NAVY, PAPER } from './riso';
@@ -60,7 +60,35 @@ export type StageOptions = {
   amount: number;
   /** Who dances: everyone (singers bigger), only whoever is singing, or all equally. */
   who: DanceWho;
+  /** Knobs for the adjustable bounce/bob ('beat' style). */
+  beat?: BeatParams;
 };
+
+/**
+ * Limits a pose so a picture of size dw×dh (standing on its feet) stays within
+ * `side` px of room left/right and `top` px above. Tilting a tall picture
+ * swings its top sideways by dh·sin(rot), so tall art gets less tilt.
+ */
+export function keepInside(
+  p: Pose,
+  u: number,
+  dw: number,
+  dh: number,
+  side: number,
+  top: number,
+): Pose {
+  const room = side * 0.95;
+  const dxPx = Math.max(-room, Math.min(room, p.dx * u));
+  const left = room - Math.abs(dxPx); // what's left for tilt and widening
+  const maxRot = Math.asin(Math.min(1, left / Math.max(1, dh)));
+  const rot = Math.max(-maxRot, Math.min(maxRot, p.rot));
+  const sideAfterTilt = Math.max(0, left - Math.abs(Math.sin(rot)) * dh);
+  const sx = Math.min(p.sx, 1 + (2 * sideAfterTilt) / Math.max(1, dw));
+  const sy = Math.min(p.sy, 1 + (top * 0.5) / Math.max(1, dh));
+  const lift = Math.max(0, top * 0.95 - (sy - 1) * dh); // room left above
+  const dyPx = Math.max(-lift, p.dy * u);
+  return { dx: dxPx / u, dy: dyPx / u, rot, sx, sy };
+}
 
 /** Space kept around pictures, in layout units (u). layout.ts uses it too. */
 export const PICTURE_MARGIN = { top: 7, side: 2.5 };
@@ -102,7 +130,14 @@ export function drawCharacterStage(
   // Breathing room around each picture: space above for jumps and lifts,
   // and a gap at the sides so art never touches the panel edge or a neighbour.
   const ART_TOP = u * PICTURE_MARGIN.top;
-  const ART_SIDE = u * PICTURE_MARGIN.side;
+  // If the bounce/bob is set to sway or tilt, leave room for it at the sides
+  // (the picture gets a little smaller) so the slider visibly does something.
+  const artHApprox = floorY - r.y - ART_TOP;
+  const beatRoom =
+    opts.dance === 'beat' && opts.beat
+      ? opts.beat.sway * u + Math.sin(opts.beat.tilt) * artHApprox
+      : 0;
+  const ART_SIDE = Math.min(Math.max(u * PICTURE_MARGIN.side, beatRoom * 1.05), slotW * 0.22);
 
   // Where we are in the music: quarter-note beats (following tempo changes),
   // the tempo now, and the beats per bar from the time signature.
@@ -117,36 +152,43 @@ export function drawCharacterStage(
   cast.forEach((st, i) => {
     const cx = r.x + u * 2 + slotW * (i + 0.5);
     const sing = singingAmount(st, t);
-    // Singers dance fully; the others keep a small groove. Neighbours mirror
-    // each other, which reads as choreography rather than copies.
+    // Neighbours mirror each other, which reads as choreography, not copies.
+    // Singers dance fully; resting singers barely move.
     const base =
-      opts.who === 'everyone' ? 1 : opts.who === 'singers-only' ? sing : 0.35 + 0.65 * sing;
+      opts.who === 'everyone' ? 1 : opts.who === 'singers-only' ? sing : 0.2 + 0.8 * sing;
     const amp = base * opts.amount;
     const mirror = opts.mirror !== (i % 2 === 1);
-    const pose = dancePose(opts.dance, beats, beatsPerBar, bpm, amp, mirror);
+    const raw = dancePose(opts.dance, beats, beatsPerBar, bpm, amp, mirror, opts.beat);
 
-    // Pictures stay solid (fading made art look washed out); badges dim a bit
-    // when their singer is resting.
+    // Size first (as tall as the stage allows, inside the margins)…
+    let dw: number;
+    let dh: number;
+    let r0 = 0;
+    if (st.character) {
+      const img = st.character;
+      const scale = Math.min(
+        (slotW - ART_SIDE * 2) / img.width,
+        (floorY - r.y - ART_TOP) / img.height,
+      );
+      dw = img.width * scale;
+      dh = img.height * scale;
+    } else {
+      // Badge: as big as the slot allows; grows a little while singing.
+      r0 = Math.min(slotW * 0.42, slotH * 0.32) * (0.88 + 0.12 * sing);
+      dw = dh = r0 * 2 + u * 1.5;
+    }
+    // …then keep the move inside the panel: no part of the picture may leave
+    // its margin, whatever the dance does.
+    const pose = keepInside(raw, u, dw, dh, ART_SIDE, ART_TOP);
+
     ctx.globalAlpha = st.character ? 1 : 0.6 + 0.4 * sing;
     // Transform around the feet, so tilt and squash pivot on the floor.
     ctx.save();
     ctx.translate(cx + pose.dx * u, floorY + pose.dy * u);
     ctx.rotate(pose.rot);
     ctx.scale(pose.sx, pose.sy);
-    if (st.character) {
-      const img = st.character;
-      // As tall as the stage allows (the stage widens to fit, see layout.ts).
-      const maxW = slotW - ART_SIDE * 2;
-      const maxH = floorY - r.y - ART_TOP;
-      const scale = Math.min(maxW / img.width, maxH / img.height);
-      const dw = img.width * scale;
-      const dh = img.height * scale;
-      ctx.drawImage(img, -dw / 2, -dh, dw, dh);
-    } else {
-      // Badge: as big as the slot allows; grows a little while singing.
-      const r0 = Math.min(slotW * 0.42, slotH * 0.32) * (0.88 + 0.12 * sing);
-      drawBadge(ctx, st, 0, -r0 - u * 1.5, r0, u);
-    }
+    if (st.character) ctx.drawImage(st.character, -dw / 2, -dh, dw, dh);
+    else drawBadge(ctx, st, 0, -r0 - u * 1.5, r0, u);
     ctx.restore();
 
     // Name tag: ink dot + lowercase name.

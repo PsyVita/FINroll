@@ -7,7 +7,7 @@ import { loadSvp, SvpParseError, type LoadResult } from '../core/svp';
 import type { CameraMode } from '../render/camera';
 import { FONT } from '../render/riso';
 import type { DanceWho } from '../render/characterStage';
-import type { DanceStyle } from '../render/dance';
+import { BEAT_PRESETS, DEFAULT_BEAT, type BeatParams, type DanceStyle } from '../render/dance';
 import type { StageLayout, StageSize } from '../render/layout';
 import type { LyricStyle } from '../render/lyrics';
 import { buildScene, type CharacterImage } from '../render/scene';
@@ -61,8 +61,15 @@ export function App() {
   const [showPitchHandles, setShowPitchHandles] = useState(false);
   const [cameraMode, setCameraMode] = useState<CameraMode>('hold');
   const [stageLayout, setStageLayout] = useState<StageLayout>('side');
-  const [danceStyle, setDanceStyle] = useState<DanceStyle>('auto');
-  const [danceAmount, setDanceAmount] = useState(1);
+  const [danceStyle, setDanceStyle] = useState<DanceStyle>('beat');
+  const [danceAmount, setDanceAmount] = useState(0.6);
+  // Adjustable bounce/bob: the knobs, and which preset filled them ('custom' once edited).
+  const [beatParams, setBeatParams] = useState<BeatParams>(DEFAULT_BEAT);
+  const [beatPreset, setBeatPreset] = useState('gentle-bob');
+  const tweakBeat = (change: Partial<BeatParams>) => {
+    setBeatParams((p) => ({ ...p, ...change }));
+    setBeatPreset('custom');
+  };
   const [danceWho, setDanceWho] = useState<DanceWho>('singers-more');
   const [stageSize, setStageSize] = useState<StageSize>('fit');
   const [characters, setCharacters] = useState<Map<string, CharacterImage>>(new Map());
@@ -355,6 +362,7 @@ export function App() {
                 stageLayout,
                 danceStyle,
                 danceAmount,
+                beatParams,
                 danceWho,
                 stageSize,
               }}
@@ -440,11 +448,29 @@ export function App() {
               <label class="field">
                 Dance
                 <select
-                  value={danceStyle}
-                  onChange={(e) =>
-                    setDanceStyle((e.currentTarget as HTMLSelectElement).value as DanceStyle)
-                  }
+                  value={danceStyle === 'beat' ? `beat:${beatPreset}` : danceStyle}
+                  onChange={(e) => {
+                    const v = (e.currentTarget as HTMLSelectElement).value;
+                    if (v.startsWith('beat:')) {
+                      const preset = BEAT_PRESETS.find((b) => `beat:${b.id}` === v);
+                      if (preset) {
+                        setBeatParams(preset.p);
+                        setBeatPreset(preset.id);
+                      }
+                      setDanceStyle('beat');
+                    } else setDanceStyle(v as DanceStyle);
+                  }}
                 >
+                  <optgroup label="Bounce & bob (adjustable)">
+                    {BEAT_PRESETS.map((b) => (
+                      <option key={b.id} value={`beat:${b.id}`}>
+                        {b.label}
+                      </option>
+                    ))}
+                    {beatPreset === 'custom' && (
+                      <option value="beat:custom">Your own bounce/bob</option>
+                    )}
+                  </optgroup>
                   <optgroup label="Mixes (change every 4 bars)">
                     <option value="auto">Auto: picked from the tempo</option>
                     <option value="chill">Chill: sway and breathe</option>
@@ -466,26 +492,29 @@ export function App() {
                     <option value="shake">Shake</option>
                     <option value="breathe">Breathe (gentle)</option>
                     <option value="float">Float (slow drift)</option>
-                    <option value="spin">Spin every bar</option>
                   </optgroup>
                   <option value="still">Still</option>
                 </select>
               </label>
+              {danceStyle === 'beat' && <BeatKnobs p={beatParams} onChange={tweakBeat} />}
               {danceStyle !== 'still' && (
                 <>
-                  <label class="field">
-                    Move size
-                    <select
-                      value={String(danceAmount)}
-                      onChange={(e) =>
-                        setDanceAmount(Number((e.currentTarget as HTMLSelectElement).value))
-                      }
-                    >
-                      <option value="0.5">Small</option>
-                      <option value="1">Normal</option>
-                      <option value="1.6">Big</option>
-                    </select>
-                  </label>
+                  {danceStyle !== 'beat' && (
+                    <label class="field">
+                      Move size
+                      <select
+                        value={String(danceAmount)}
+                        onChange={(e) =>
+                          setDanceAmount(Number((e.currentTarget as HTMLSelectElement).value))
+                        }
+                      >
+                        <option value="0.35">Tiny</option>
+                        <option value="0.6">Small</option>
+                        <option value="1">Normal</option>
+                        <option value="1.5">Big</option>
+                      </select>
+                    </label>
+                  )}
                   <label class="field">
                     Who dances
                     <select
@@ -681,6 +710,7 @@ export function App() {
                   stageLayout,
                   danceStyle,
                   danceAmount,
+                  beatParams,
                   danceWho,
                   stageSize,
                   width: aspect.width,
@@ -729,6 +759,85 @@ async function trimTransparentEdges(img: ImageBitmap): Promise<ImageBitmap> {
   if (x1 < 0) return img; // fully transparent: leave it alone
   if (x0 === 0 && y0 === 0 && x1 === width - 1 && y1 === height - 1) return img;
   return createImageBitmap(img, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+}
+
+type Timing = 'half' | 'beat' | 'double' | 'off' | 'swing';
+const timingOf = (p: BeatParams): Timing =>
+  p.swing > 0
+    ? 'swing'
+    : p.offbeat
+      ? 'off'
+      : p.rate === 0.5
+        ? 'half'
+        : p.rate === 2
+          ? 'double'
+          : 'beat';
+const TIMINGS: Record<Timing, Pick<BeatParams, 'rate' | 'offbeat' | 'swing'>> = {
+  half: { rate: 0.5, offbeat: false, swing: 0 },
+  beat: { rate: 1, offbeat: false, swing: 0 },
+  double: { rate: 2, offbeat: false, swing: 0 },
+  off: { rate: 1, offbeat: true, swing: 0 },
+  swing: { rate: 2, offbeat: false, swing: 0.3 },
+};
+
+/** The knobs of the adjustable bounce/bob. */
+function BeatKnobs(props: { p: BeatParams; onChange: (c: Partial<BeatParams>) => void }) {
+  const { p, onChange } = props;
+  const slider = (
+    label: string,
+    key: 'height' | 'squash' | 'tilt' | 'sway',
+    max: number,
+    step: number,
+  ) => (
+    <label class="field knob">
+      <span>
+        {label} <output>{Math.round((p[key] / max) * 100)}%</output>
+      </span>
+      <input
+        type="range"
+        min={0}
+        max={max}
+        step={step}
+        value={p[key]}
+        onInput={(e) => onChange({ [key]: Number((e.currentTarget as HTMLInputElement).value) })}
+      />
+    </label>
+  );
+  return (
+    <div class="knobs">
+      <label class="field">
+        Type
+        <select
+          value={p.kind}
+          onChange={(e) =>
+            onChange({ kind: (e.currentTarget as HTMLSelectElement).value as BeatParams['kind'] })
+          }
+        >
+          <option value="bob">Bob: dip down on the beat</option>
+          <option value="bounce">Bounce: hop up on the beat</option>
+        </select>
+      </label>
+      <label class="field">
+        Timing
+        <select
+          value={timingOf(p)}
+          onChange={(e) =>
+            onChange(TIMINGS[(e.currentTarget as HTMLSelectElement).value as Timing])
+          }
+        >
+          <option value="half">Every 2 beats (slow)</option>
+          <option value="beat">Every beat</option>
+          <option value="double">Twice per beat (fast)</option>
+          <option value="off">Off-beat (between beats)</option>
+          <option value="swing">Swing (long-short)</option>
+        </select>
+      </label>
+      {slider('Height', 'height', 2, 0.05)}
+      {slider('Squash', 'squash', 0.2, 0.005)}
+      {slider('Tilt', 'tilt', 0.1, 0.0025)}
+      {slider('Side sway', 'sway', 1.5, 0.05)}
+    </div>
+  );
 }
 
 function FileButton({

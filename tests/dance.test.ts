@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { dancePose, MOVE_NAMES, styleForTempo, type Pose } from '../src/render/dance';
+import { keepInside } from '../src/render/characterStage';
+import { BEAT_PRESETS, dancePose, MOVE_NAMES, styleForTempo, type Pose } from '../src/render/dance';
 
 // Distance between two poses, treating angles modulo a full turn.
 function jump(a: Pose, b: Pose): number {
@@ -64,6 +65,48 @@ describe('dance', () => {
         prev = p;
       }
       expect(moved, m).toBeGreaterThan(0.05);
+    }
+  });
+
+  it('every bounce/bob preset is smooth, and bounces go up while bobs dip', () => {
+    for (const { id, p } of BEAT_PRESETS) {
+      let prev = dancePose('beat', 0, 4, 120, 1, false, p);
+      let minDy = 0;
+      for (let i = 1; i <= 16 * 400; i++) {
+        const q = dancePose('beat', i / 400, 4, 120, 1, false, p);
+        expect(jump(prev, q), id).toBeLessThan(0.1);
+        minDy = Math.min(minDy, q.dy);
+        prev = q;
+      }
+      if (p.kind === 'bounce') expect(minDy, id).toBeLessThan(-0.3);
+      else expect(minDy, id).toBeGreaterThan(-0.01);
+    }
+  });
+
+  it('keepInside never lets a picture leave its margins', () => {
+    const u = 10;
+    const dw = 300;
+    const dh = 600;
+    const side = 25;
+    const top = 70;
+    for (const m of [...MOVE_NAMES]) {
+      for (let i = 0; i < 8 * 50; i++) {
+        const p = keepInside(dancePose(m, i / 50, 4, 120, 1.5), u, dw, dh, side, top);
+        // Corners of the picture after the transform (feet at the origin).
+        const c = Math.cos(p.rot);
+        const sn = Math.sin(p.rot);
+        for (const [x, y] of [
+          [-dw / 2, -dh],
+          [dw / 2, -dh],
+          [-dw / 2, 0],
+          [dw / 2, 0],
+        ] as const) {
+          const X = p.dx * u + c * x * p.sx - sn * y * p.sy;
+          const Y = p.dy * u + sn * x * p.sx + c * y * p.sy;
+          expect(Math.abs(X), m).toBeLessThanOrEqual(dw / 2 + side + 1);
+          expect(Y, m).toBeGreaterThanOrEqual(-dh - top - 1);
+        }
+      }
     }
   });
 });

@@ -8,7 +8,7 @@
 import type { CameraMode } from './camera';
 import { drawClassicRoll, drawFish } from './classicRoll';
 import type { DanceWho } from './characterStage';
-import type { DanceStyle } from './dance';
+import type { BeatParams, DanceStyle } from './dance';
 import type { StageLayout, StageSize } from './layout';
 import type { LyricStyle } from './lyrics';
 import { FONT, INK_NAVY, PAPER, RISO_INKS } from './riso';
@@ -32,6 +32,8 @@ export type RenderSettings = {
   /** Size of the dance moves (1 = normal). */
   danceAmount?: number;
   danceWho?: DanceWho;
+  /** Knobs for the adjustable bounce/bob (danceStyle 'beat'). */
+  beatParams?: BeatParams;
   /** Character panel width: fit the pictures (default), slim or wide. */
   stageSize?: StageSize;
 };

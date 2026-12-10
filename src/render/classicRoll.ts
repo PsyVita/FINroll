@@ -323,8 +323,13 @@ export function drawClassicRoll(ctx: Ctx2D, scene: Scene, s: RenderSettings, t: 
   ctx.fillRect(keys.x + keys.w - u * 0.12, keys.y, u * 0.12, keys.h);
   ctx.restore();
 
-  const dance = s.danceStyle ?? 'auto';
-  const moves = { amount: s.danceAmount ?? 1, who: s.danceWho ?? 'singers-more' } as const;
+  const dance = s.danceStyle ?? 'beat';
+  const moves = {
+    // The bounce/bob has its own sliders, so Move size only applies to other moves.
+    amount: dance === 'beat' ? 1 : (s.danceAmount ?? 1),
+    who: s.danceWho ?? 'singers-more',
+    beat: s.beatParams,
+  } as const;
   if (L.stages.length === 2) {
     // Duet: the two main singers, one on each side, facing the roll.
     const [a, b] = cast;

@@ -5,8 +5,8 @@
 // Auto mode:
 //
 //   chill  (< 90 BPM)   sway · breathe · slow step         — no hopping
-//   groove (90–130)     bob · sway · step-touch · twist    + a spin every 8 bars
-//   hype   (130–175)    bounce · big jump · step · wiggle  + a spin every 8 bars
+//   groove (90–130)     bob · sway · step-touch · twist
+//   hype   (130–175)    bounce · big jump · step · wiggle
 //   > 175 BPM           hype moves at half-time, so it doesn't look frantic
 //
 // The move changes every 4 bars (picked by a fixed hash of the bar number, so
@@ -16,7 +16,7 @@
 // The user can also pick ONE move (e.g. "bounce") to repeat the whole song.
 
 /** A mix of moves ('auto' picks one from the tempo), a single move, or 'still'. */
-export type DanceStyle = DanceMix | MoveName | 'still';
+export type DanceStyle = DanceMix | MoveName | 'beat' | 'still';
 export type DanceMix = 'auto' | 'chill' | 'groove' | 'hype';
 
 /** Offsets are in layout units (u); angles in radians; scales around the feet. */
@@ -110,11 +110,6 @@ const MOVES = {
       sy: 1,
     };
   },
-  /** Flourish: one full spin over a bar (4 beats), with a little lift. */
-  spin: (b) => {
-    const p = frac(b / 4);
-    return { dx: 0, dy: -1.4 * Math.sin(Math.PI * p), rot: 2 * Math.PI * smooth(p), sx: 1, sy: 1 };
-  },
   /** Pulse: grows a little on every beat, like a speaker cone. */
   pulse: (b) => {
     const k = (1 - frac(b)) ** 3;
@@ -171,10 +166,10 @@ export const MOVE_NAMES = Object.keys(MOVES) as MoveName[];
 
 export const isMove = (s: string): s is MoveName => s in MOVES;
 
-const POOLS: Record<Exclude<DanceMix, 'auto'>, { moves: MoveName[]; spin: boolean }> = {
-  chill: { moves: ['sway', 'breathe', 'step', 'sway'], spin: false },
-  groove: { moves: ['bob', 'sway', 'step', 'twist'], spin: true },
-  hype: { moves: ['bounce', 'jump', 'step', 'wiggle'], spin: true },
+const POOLS: Record<Exclude<DanceMix, 'auto'>, { moves: MoveName[] }> = {
+  chill: { moves: ['sway', 'breathe', 'step', 'sway'] },
+  groove: { moves: ['bob', 'sway', 'step', 'twist'] },
+  hype: { moves: ['bounce', 'jump', 'step', 'wiggle'] },
 };
 
 /** Auto mode: the style for a tempo. */
@@ -194,9 +189,8 @@ function hash(n: number): number {
 
 const BARS_PER_MOVE = 4;
 
-/** Which move is danced in bar `bar` (0-based) — the 8th bar of 8 may be a spin. */
+/** Which move is danced in bar `bar` (0-based). */
 function moveFor(pool: (typeof POOLS)[keyof typeof POOLS], bar: number): MoveName {
-  if (pool.spin && bar % 8 === 7) return 'spin';
   const section = Math.floor(bar / BARS_PER_MOVE);
   return pool.moves[hash(section) % pool.moves.length]!;
 }
@@ -211,11 +205,146 @@ function lerpPose(a: Pose, b: Pose, w: number): Pose {
   };
 }
 
-/** Scale a pose's size by `amp`. A spin always turns all the way round (a
- * partial turn would snap back at the end), only its lift is scaled. */
-function scalePose(p: Pose, amp: number, fullTurn: boolean): Pose {
-  const scaled = lerpPose(REST, p, amp);
-  return fullTurn ? { ...scaled, rot: p.rot } : scaled;
+/** Scale a pose's size by `amp` (0 = standing still, 1 = full move). */
+function scalePose(p: Pose, amp: number): Pose {
+  return lerpPose(REST, p, amp);
+}
+
+// --- Adjustable bounce / bob ----------------------------------------------------
+//
+// One move with knobs, because bounces and bobs come in many flavours:
+//   kind     bounce = hop up off the floor · bob = dip down into the knees
+//   rate     hits per beat: 0.5 (half-time), 1, 2 (double-time)
+//   offbeat  hit on the "and" between beats instead of on the beat
+//   swing    0 = even; up to ~0.33 = long-short "gallop" feel
+//   height   how far up (bounce) or down (bob), in u
+//   squash   squash on landing / at the bottom (0–0.2)
+//   tilt     lean left/right on alternate hits, radians (0–0.12)
+//   sway     shift left/right on alternate hits, in u
+
+export type BeatParams = {
+  kind: 'bounce' | 'bob';
+  rate: 0.5 | 1 | 2;
+  offbeat: boolean;
+  swing: number;
+  height: number;
+  squash: number;
+  tilt: number;
+  sway: number;
+};
+
+export const DEFAULT_BEAT: BeatParams = {
+  kind: 'bob',
+  rate: 1,
+  offbeat: false,
+  swing: 0,
+  height: 0.6,
+  squash: 0.03,
+  tilt: 0.02,
+  sway: 0,
+};
+
+/** Ready-made flavours for the picker (they just fill in the knobs). */
+export const BEAT_PRESETS: { id: string; label: string; p: BeatParams }[] = [
+  { id: 'gentle-bob', label: 'Gentle bob', p: DEFAULT_BEAT },
+  { id: 'bob', label: 'Bob', p: { ...DEFAULT_BEAT, height: 1, squash: 0.05 } },
+  { id: 'nod-bob', label: 'Head-tilt bob', p: { ...DEFAULT_BEAT, height: 0.7, tilt: 0.06 } },
+  {
+    id: 'sway-bob',
+    label: 'Swaying bob',
+    p: { ...DEFAULT_BEAT, height: 0.7, sway: 0.8, tilt: 0.03 },
+  },
+  { id: 'double-bob', label: 'Double-time bob', p: { ...DEFAULT_BEAT, rate: 2, height: 0.5 } },
+  {
+    id: 'half-bob',
+    label: 'Slow bob (every 2 beats)',
+    p: { ...DEFAULT_BEAT, rate: 0.5, height: 1 },
+  },
+  { id: 'off-bob', label: 'Off-beat bob', p: { ...DEFAULT_BEAT, offbeat: true, height: 0.8 } },
+  { id: 'swing-bob', label: 'Swing bob', p: { ...DEFAULT_BEAT, rate: 2, swing: 0.3, height: 0.6 } },
+  {
+    id: 'soft-bounce',
+    label: 'Soft bounce',
+    p: { ...DEFAULT_BEAT, kind: 'bounce', height: 0.6, squash: 0.04 },
+  },
+  {
+    id: 'bounce',
+    label: 'Bounce',
+    p: { ...DEFAULT_BEAT, kind: 'bounce', height: 1.2, squash: 0.06 },
+  },
+  {
+    id: 'squishy',
+    label: 'Squishy bounce',
+    p: { ...DEFAULT_BEAT, kind: 'bounce', height: 0.8, squash: 0.14 },
+  },
+  {
+    id: 'half-bounce',
+    label: 'Slow bounce (every 2 beats)',
+    p: { ...DEFAULT_BEAT, kind: 'bounce', rate: 0.5, height: 1.6, squash: 0.08 },
+  },
+  {
+    id: 'double-bounce',
+    label: 'Double-time bounce',
+    p: { ...DEFAULT_BEAT, kind: 'bounce', rate: 2, height: 0.6, squash: 0.04 },
+  },
+  {
+    id: 'off-bounce',
+    label: 'Off-beat bounce',
+    p: { ...DEFAULT_BEAT, kind: 'bounce', offbeat: true, height: 1, squash: 0.06 },
+  },
+  {
+    id: 'gallop',
+    label: 'Gallop bounce',
+    p: { ...DEFAULT_BEAT, kind: 'bounce', rate: 2, swing: 0.3, height: 0.8, squash: 0.05 },
+  },
+  {
+    id: 'side-hop',
+    label: 'Side-to-side hop',
+    p: { ...DEFAULT_BEAT, kind: 'bounce', height: 0.9, sway: 1, tilt: 0.03, squash: 0.05 },
+  },
+];
+
+/**
+ * Position inside the current hit: `hit` counts hits (continuous), so
+ * frac(hit) runs 0→1 from one landing to the next. Swing stretches the first
+ * hit of each pair and shortens the second.
+ */
+function hitPosition(beats: number, p: BeatParams): number {
+  const x = beats * p.rate + (p.offbeat ? 0.5 : 0);
+  const sw = Math.max(0, Math.min(0.4, p.swing));
+  if (sw === 0) return x;
+  const pair = Math.floor(x / 2);
+  const c = x - pair * 2; // 0…2 inside a pair of hits
+  const long = 1 + sw;
+  return pair * 2 + (c < long ? c / long : 1 + (c - long) / (1 - sw));
+}
+
+export function beatPose(beats: number, p: BeatParams): Pose {
+  const hit = hitPosition(beats, p);
+  const f = frac(hit);
+  // Alternate sides on each hit, smoothly: +1 on one, −1 on the next.
+  const side = Math.sin(Math.PI * hit);
+  const dx = p.sway * side;
+  const rot = p.tilt * side;
+  if (p.kind === 'bob') {
+    // Lowest exactly on the hit, back up in between (a smooth cosine dip).
+    // A picture can't bend its knees, so the dip is mostly a squash from the
+    // top (feet stay on the floor) plus a slight sink.
+    const dip = 0.5 + 0.5 * Math.cos(2 * Math.PI * f);
+    const down = 0.035 * p.height + p.squash;
+    return { dx, dy: 0.2 * p.height * dip, rot, sx: 1 + down * dip * 0.5, sy: 1 - down * dip };
+  }
+  // Bounce: in the air between hits; a short squash around each landing
+  // (on both sides of it, so the shape never jumps).
+  const air = Math.sin(Math.PI * f);
+  const contact = Math.max(0, 1 - Math.min(f, 1 - f) / 0.15) ** 2;
+  return {
+    dx,
+    dy: -p.height * air,
+    rot,
+    sx: 1 + p.squash * contact * 0.8,
+    sy: 1 - p.squash * contact + p.squash * 0.4 * air,
+  };
 }
 
 /**
@@ -233,11 +362,13 @@ export function dancePose(
   bpm: number,
   amp: number,
   mirror = false,
+  beat: BeatParams = DEFAULT_BEAT,
 ): Pose {
   if (style === 'still' || amp <= 0) return REST;
-  if (isMove(style)) {
+  if (style === 'beat' || isMove(style)) {
     // One move, all song long.
-    let pose = scalePose(MOVES[style](beats), amp, style === 'spin');
+    const raw = style === 'beat' ? beatPose(beats, beat) : MOVES[style](beats);
+    let pose = scalePose(raw, amp);
     if (mirror) pose = { ...pose, dx: -pose.dx, rot: -pose.rot };
     return pose;
   }
@@ -256,12 +387,9 @@ export function dancePose(
   const intoBar = b - bar * bpb;
   if (intoBar < 1 && prevName !== nowName) {
     const w = smooth(intoBar);
-    let prev = MOVES[prevName](b);
-    // A spin ends a full turn round; count it as upright so the blend is short.
-    if (prevName === 'spin') prev = { ...prev, rot: 0 };
-    pose = lerpPose(prev, now, w);
+    pose = lerpPose(MOVES[prevName](b), now, w);
   }
-  pose = scalePose(pose, amp, nowName === 'spin');
+  pose = scalePose(pose, amp);
   if (mirror) pose = { ...pose, dx: -pose.dx, rot: -pose.rot };
   return pose;
 }
