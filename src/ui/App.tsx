@@ -4,6 +4,7 @@ import { formatTime } from '../core/music';
 import { loadSvp, SvpParseError, type LoadResult } from '../core/svp';
 import type { CameraMode } from '../render/camera';
 import { FONT } from '../render/riso';
+import type { DanceStyle } from '../render/dance';
 import type { StageLayout } from '../render/layout';
 import type { LyricStyle } from '../render/lyrics';
 import { buildScene, type CharacterImage } from '../render/scene';
@@ -52,6 +53,7 @@ export function App() {
   const [showPitchHandles, setShowPitchHandles] = useState(false);
   const [cameraMode, setCameraMode] = useState<CameraMode>('hold');
   const [stageLayout, setStageLayout] = useState<StageLayout>('side');
+  const [danceStyle, setDanceStyle] = useState<DanceStyle>('auto');
   const [characters, setCharacters] = useState<Map<string, CharacterImage>>(new Map());
   const [headImage, setHeadImage] = useState<CharacterImage | undefined>(undefined);
 
@@ -179,7 +181,7 @@ export function App() {
   /** Decodes a picture once, so drawing it every frame is cheap. */
   async function readPicture(file: File): Promise<CharacterImage | null> {
     try {
-      return await createImageBitmap(file);
+      return await trimTransparentEdges(await createImageBitmap(file));
     } catch {
       setError(
         `Could not read "${file.name}" as an image. Use a PNG (transparent background works best), JPG or WebP.`,
@@ -267,7 +269,7 @@ export function App() {
               scene={scene}
               aspect={aspect}
               syncOffsetMs={syncOffsetMs}
-              settings={{ lyricStyle, showPitchHandles, cameraMode, stageLayout }}
+              settings={{ lyricStyle, showPitchHandles, cameraMode, stageLayout, danceStyle }}
               onFrame={onFrame}
             />
             <Transport
@@ -332,6 +334,21 @@ export function App() {
                 <option value="duet">Duet: one singer on each side of the roll</option>
                 <option value="off">Off</option>
               </select>
+              <label class="field">
+                Dance
+                <select
+                  value={danceStyle}
+                  onChange={(e) =>
+                    setDanceStyle((e.currentTarget as HTMLSelectElement).value as DanceStyle)
+                  }
+                >
+                  <option value="auto">Auto: moves picked from the tempo</option>
+                  <option value="chill">Chill: sway and breathe</option>
+                  <option value="groove">Groove: bob, step, twist</option>
+                  <option value="hype">Hype: bounce and jump</option>
+                  <option value="still">Still</option>
+                </select>
+              </label>
             </section>
 
             <section>
@@ -475,6 +492,7 @@ export function App() {
                   showPitchHandles,
                   cameraMode,
                   stageLayout,
+                  danceStyle,
                   width: aspect.width,
                   height: aspect.height,
                 }}
@@ -492,6 +510,35 @@ export function App() {
       )}
     </div>
   );
+}
+
+/**
+ * Crops away fully transparent margins, so a character drawn small in the
+ * middle of a big transparent canvas still fills the stage.
+ */
+async function trimTransparentEdges(img: ImageBitmap): Promise<ImageBitmap> {
+  const c = new OffscreenCanvas(img.width, img.height);
+  const g = c.getContext('2d', { willReadFrequently: true });
+  if (!g) return img;
+  g.drawImage(img, 0, 0);
+  const { data, width, height } = g.getImageData(0, 0, img.width, img.height);
+  let x0 = width;
+  let y0 = height;
+  let x1 = -1;
+  let y1 = -1;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (data[(y * width + x) * 4 + 3]! > 8) {
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+      }
+    }
+  }
+  if (x1 < 0) return img; // fully transparent: leave it alone
+  if (x0 === 0 && y0 === 0 && x1 === width - 1 && y1 === height - 1) return img;
+  return createImageBitmap(img, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
 }
 
 function FileButton({

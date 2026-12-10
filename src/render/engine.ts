@@ -7,6 +7,7 @@
 
 import type { CameraMode } from './camera';
 import { drawClassicRoll, drawFish } from './classicRoll';
+import type { DanceStyle } from './dance';
 import type { StageLayout } from './layout';
 import type { LyricStyle } from './lyrics';
 import { FONT, INK_NAVY, PAPER, RISO_INKS } from './riso';
@@ -25,6 +26,8 @@ export type RenderSettings = {
   cameraMode?: CameraMode;
   /** Space for the singers' artwork: 'side' (default), 'duet' (both sides) or 'off'. */
   stageLayout?: StageLayout;
+  /** How the stage characters dance: 'auto' picks moves from the tempo. */
+  danceStyle?: DanceStyle;
 };
 
 // Accept both on-screen and offscreen contexts: the exporter (M4) and the

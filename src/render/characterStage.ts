@@ -1,13 +1,13 @@
 // The character stage: a space in the frame where each singer's artwork lives.
 //
-// Everyone dances to the beat of the song (from the project's tempo map):
-// a bounce that lands on each beat and a sway that alternates left/right.
-// Singers who are singing right now dance fully and are opaque; the others
-// keep a small groove at reduced opacity. With no artwork loaded, a
+// Everyone dances to the beat of the song (from the project's tempo map); the
+// moves depend on the tempo — see dance.ts. Singers who are singing dance
+// fully and are opaque; the others keep a small groove at reduced opacity. With no artwork loaded, a
 // singer gets a riso badge with their initial instead (procedural, no assets).
 
 import { BLICKS_PER_QUARTER } from '../core/svp/types';
-import { secondsToBlicks } from '../core/timeline';
+import { bpmAt, secondsToBlicks } from '../core/timeline';
+import { dancePose, type DanceStyle } from './dance';
 import type { Ctx2D } from './engine';
 import type { Rect } from './layout';
 import { FONT, halftone, INK_NAVY, PAPER } from './riso';
@@ -52,6 +52,22 @@ export function pickCast(scene: Scene, max: number, fill = false): SceneTrack[] 
  * Draws `cast` standing side by side in `r`. `rule` puts a dividing line on the
  * edge that touches the piano roll.
  */
+export type StageOptions = {
+  dance: DanceStyle;
+  /** Flip the dance left/right (the right-hand singer in a duet mirrors the left). */
+  mirror: boolean;
+};
+
+/**
+ * How much a singer is singing at time t, 0…1, ramping over 0.3 s instead of
+ * switching on/off (so the dance and the fade never jump).
+ */
+function singingAmount(st: SceneTrack, t: number): number {
+  let n = 0;
+  for (let k = 0; k < 4; k++) if (isSinging(st, t - k * 0.1)) n++;
+  return n / 4;
+}
+
 export function drawCharacterStage(
   ctx: Ctx2D,
   scene: Scene,
@@ -60,6 +76,7 @@ export function drawCharacterStage(
   t: number,
   cast: SceneTrack[],
   rule: 'left' | 'right' | null,
+  opts: StageOptions,
 ) {
   if (cast.length === 0) return;
 
@@ -74,41 +91,46 @@ export function drawCharacterStage(
   const slotW = (r.w - u * 4) / cast.length;
   const slotH = floorY - r.y - u * 3;
 
-  // Position in quarter-note beats, following tempo changes. `phase` runs 0→1
-  // between beats; 0 is the moment the beat lands.
-  const beats = secondsToBlicks(scene.song.tempo, t) / BLICKS_PER_QUARTER;
-  const phase = beats - Math.floor(beats);
-  const landing = (1 - phase) ** 3; // 1 right on the beat, fading quickly
+  // Where we are in the music: quarter-note beats (following tempo changes),
+  // the tempo now, and the beats per bar from the time signature.
+  const { tempo, meter } = scene.song;
+  const blick = secondsToBlicks(tempo, t);
+  const beats = blick / BLICKS_PER_QUARTER;
+  const bpm = bpmAt(tempo, t);
+  let seg = meter.segments[0];
+  for (const m of meter.segments) if (m.blick <= blick) seg = m;
+  const beatsPerBar = seg ? (seg.numerator * 4) / seg.denominator : 4;
 
   cast.forEach((st, i) => {
     const cx = r.x + u * 2 + slotW * (i + 0.5);
-    const singing = isSinging(st, t);
-    const amp = singing ? 1 : 0.35;
-    // Up between beats, down on the beat; squash a little on landing.
-    const hop = Math.sin(Math.PI * phase) * u * 1.6 * amp;
-    const squash = 0.07 * landing * amp;
-    // Sway: one full left-right cycle every two beats, offset per singer so a
-    // group doesn't move like a single block.
-    const sway = Math.sin(Math.PI * (beats + i * 0.5)) * 0.06 * amp;
+    const sing = singingAmount(st, t);
+    // Singers dance fully; the others keep a small groove. Neighbours mirror
+    // each other, which reads as choreography rather than copies.
+    const amp = 0.35 + 0.65 * sing;
+    const mirror = opts.mirror !== (i % 2 === 1);
+    const pose = dancePose(opts.dance, beats, beatsPerBar, bpm, amp, mirror);
 
-    ctx.globalAlpha = singing ? 1 : 0.5;
+    ctx.globalAlpha = 0.5 + 0.5 * sing;
+    // Transform around the feet, so tilt and squash pivot on the floor.
+    ctx.save();
+    ctx.translate(cx + pose.dx * u, floorY + pose.dy * u);
+    ctx.rotate(pose.rot);
+    ctx.scale(pose.sx, pose.sy);
     if (st.character) {
       const img = st.character;
-      const scale = Math.min((slotW * 0.95) / img.width, slotH / img.height);
+      // As tall as the stage allows. Wide pictures may use a bit more than
+      // their slot (up to 1.5×) rather than shrinking to a sliver.
+      const maxW = Math.min(r.w - u * 2, slotW * 1.5);
+      const scale = Math.min(maxW / img.width, (slotH * 0.96) / img.height);
       const dw = img.width * scale;
       const dh = img.height * scale;
-      // Transform around the feet, so squash and sway pivot on the floor.
-      ctx.save();
-      ctx.translate(cx, floorY - hop);
-      ctx.rotate(sway);
-      ctx.scale(1 + squash, 1 - squash);
       ctx.drawImage(img, -dw / 2, -dh, dw, dh);
-      ctx.restore();
     } else {
-      // Badge: as big as the slot allows; the singer who is singing is drawn a bit larger.
-      const r0 = Math.min(slotW * 0.42, slotH * 0.32) * (singing ? 1 : 0.88);
-      drawBadge(ctx, st, cx, floorY - r0 - u * 1.5 - hop, r0, u);
+      // Badge: as big as the slot allows; grows a little while singing.
+      const r0 = Math.min(slotW * 0.42, slotH * 0.32) * (0.88 + 0.12 * sing);
+      drawBadge(ctx, st, 0, -r0 - u * 1.5, r0, u);
     }
+    ctx.restore();
 
     // Name tag: ink dot + lowercase name.
     // Shrink long names to fit the slot (down to a readable minimum), then

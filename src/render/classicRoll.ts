@@ -306,14 +306,19 @@ export function drawClassicRoll(ctx: Ctx2D, scene: Scene, s: RenderSettings, t: 
   ctx.fillRect(keys.x + keys.w - u * 0.12, keys.y, u * 0.12, keys.h);
   ctx.restore();
 
+  const dance = s.danceStyle ?? 'auto';
   if (L.stages.length === 2) {
     // Duet: the two main singers, one on each side, facing the roll.
     const [a, b] = pickCast(scene, 2, true);
-    if (a) drawCharacterStage(ctx, scene, L.stages[0]!, u, t, [a], 'right');
-    if (b) drawCharacterStage(ctx, scene, L.stages[1]!, u, t, [b], 'left');
+    if (a)
+      drawCharacterStage(ctx, scene, L.stages[0]!, u, t, [a], 'right', { dance, mirror: false });
+    if (b) drawCharacterStage(ctx, scene, L.stages[1]!, u, t, [b], 'left', { dance, mirror: true });
   } else if (L.stages[0]) {
     const st = L.stages[0];
-    drawCharacterStage(ctx, scene, st, u, t, pickCast(scene, 4), st.x > 0 ? 'left' : null);
+    drawCharacterStage(ctx, scene, st, u, t, pickCast(scene, 4), st.x > 0 ? 'left' : null, {
+      dance,
+      mirror: false,
+    });
   }
 }
 
