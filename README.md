@@ -22,21 +22,26 @@ finroll runs entirely in your browser. Your project and audio files are read loc
    bounced from SynthV or your DAW, starting at the project start.
 3. Press **Space** to play. Turn tracks on/off in the sidebar.
 4. If the notes run ahead of or behind the audio, adjust **Sync offset** (`[` / `]` = ±10 ms).
-5. The **Debug** tab lists every track and note. Bar : beat numbers match SynthV's ruler.
+5. **Pictures**: add a picture for each singer — they stand on the stage and dance to the
+   beat. You can also put your own picture on the pitch line instead of the fish.
+6. **Singers' stage**: beside the roll, **Duet** (one singer on each side), or off.
+7. **Export video** saves a video-only MP4 (whole song, or 30/60 s from the playhead, at 30
+   or 60 fps). Put it at the start of your editor's timeline with your audio file.
+8. The **Debug** tab lists every track and note. Bar : beat numbers match SynthV's ruler.
 
 Tested with projects saved by Synthesizer V Studio 2 (file version 204).
 
 ## Roadmap
 
-| Milestone | What you get                                                              | Status |
-| --------- | ------------------------------------------------------------------------- | ------ |
-| M0        | App scaffold, canvas with 9:16 / 16:9 / 1:1 formats                       | ✅     |
-| M1        | `.svp` parser + debug view                                                | ✅     |
-| M2        | Classic piano-roll preview synced to your audio                           | next   |
-| M3        | Accurate pitch curves (SynthV script or pitch tracking from stems)        |        |
-| M4        | MP4 export (1080×1920 @ 60 fps, 1920×1080 @ 30 fps)                       |        |
-| M5–M7     | Visual styles: Neon Night, Karaoke Pop, Duet Lanes, Ink & Paper, Orbit, … |        |
-| M8        | Polish, title/credit cards, keyboard shortcuts                            |        |
+| Milestone | What you get                                                              | Status                       |
+| --------- | ------------------------------------------------------------------------- | ---------------------------- |
+| M0        | App scaffold, canvas with 9:16 / 16:9 / 1:1 formats                       | ✅                           |
+| M1        | `.svp` parser + debug view                                                | ✅                           |
+| M2        | Classic piano-roll preview synced to your audio                           | ✅                           |
+| M3        | Accurate pitch curves (SynthV script or pitch tracking from stems)        | next                         |
+| M4        | MP4 export (1080×1920 @ 60 fps, 1920×1080 @ 30 fps)                       | video ✅, audio muxing later |
+| M5–M7     | Visual styles: Neon Night, Karaoke Pop, Duet Lanes, Ink & Paper, Orbit, … |                              |
+| M8        | Polish, title/credit cards, keyboard shortcuts                            |                              |
 
 The full design is in [PLAN.md](PLAN.md).
 

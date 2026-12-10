@@ -4,8 +4,10 @@ import { formatTime } from '../core/music';
 import { loadSvp, SvpParseError, type LoadResult } from '../core/svp';
 import type { CameraMode } from '../render/camera';
 import { FONT } from '../render/riso';
+import type { StageLayout } from '../render/layout';
 import { buildScene, type CharacterImage } from '../render/scene';
 import { DebugView } from './DebugView';
+import { ExportPanel } from './ExportPanel';
 import { Player } from './player';
 import { Stage } from './Stage';
 import { Transport } from './Transport';
@@ -47,13 +49,14 @@ export function App() {
   const [showLyrics, setShowLyrics] = useState(true);
   const [showPitchHandles, setShowPitchHandles] = useState(false);
   const [cameraMode, setCameraMode] = useState<CameraMode>('hold');
-  const [showStage, setShowStage] = useState(true);
+  const [stageLayout, setStageLayout] = useState<StageLayout>('side');
   const [characters, setCharacters] = useState<Map<string, CharacterImage>>(new Map());
+  const [headImage, setHeadImage] = useState<CharacterImage | undefined>(undefined);
 
   const song = loaded?.result.song ?? null;
   const scene = useMemo(
-    () => (song ? buildScene(song, visibleIds, characters) : null),
-    [song, visibleIds, characters],
+    () => (song ? buildScene(song, visibleIds, characters, headImage) : null),
+    [song, visibleIds, characters, headImage],
   );
   const aspect = getAspect(aspectId);
 
@@ -94,6 +97,7 @@ export function App() {
         ]).catch(() => undefined);
         setLoaded({ fileName: file.name, result });
         setCharacters(new Map());
+        setHeadImage(undefined);
         setVisibleIds(new Set(result.song.tracks.filter((t) => t.visible).map((t) => t.id)));
         setSyncOffsetMs(Number(storage.get(`finroll:offset:${file.name}`) ?? 0) || 0);
         player.seek(0);
@@ -170,19 +174,30 @@ export function App() {
     [player],
   );
 
+  /** Decodes a picture once, so drawing it every frame is cheap. */
+  async function readPicture(file: File): Promise<CharacterImage | null> {
+    try {
+      return await createImageBitmap(file);
+    } catch {
+      setError(
+        `Could not read "${file.name}" as an image. Use a PNG (transparent background works best), JPG or WebP.`,
+      );
+      return null;
+    }
+  }
+
   async function setCharacter(trackId: string, file: File | null) {
     const next = new Map(characters);
     if (file) {
-      try {
-        next.set(trackId, await createImageBitmap(file));
-      } catch {
-        setError(
-          `Could not read "${file.name}" as an image. Use a PNG (transparent background works best), JPG or WebP.`,
-        );
-        return;
-      }
+      const img = await readPicture(file);
+      if (!img) return;
+      next.set(trackId, img);
     } else next.delete(trackId);
     setCharacters(next);
+  }
+
+  async function setHead(file: File | null) {
+    setHeadImage(file ? ((await readPicture(file)) ?? headImage) : undefined);
   }
 
   const toggleTrack = (id: string) =>
@@ -231,7 +246,7 @@ export function App() {
               scene={scene}
               aspect={aspect}
               syncOffsetMs={syncOffsetMs}
-              settings={{ showLyrics, showPitchHandles, cameraMode, showStage }}
+              settings={{ showLyrics, showPitchHandles, cameraMode, stageLayout }}
               onFrame={onFrame}
             />
             <Transport
@@ -285,6 +300,20 @@ export function App() {
             </section>
 
             <section>
+              <h4>Singers' stage</h4>
+              <select
+                value={stageLayout}
+                onChange={(e) =>
+                  setStageLayout((e.currentTarget as HTMLSelectElement).value as StageLayout)
+                }
+              >
+                <option value="side">Beside the roll (below it in 9:16)</option>
+                <option value="duet">Duet: one singer on each side of the roll</option>
+                <option value="off">Off</option>
+              </select>
+            </section>
+
+            <section>
               <h4>Sync offset</h4>
               <p class="hint">
                 If the notes run ahead of the audio, increase this. Shortcut: <kbd>[</kbd>{' '}
@@ -331,41 +360,66 @@ export function App() {
                           <span class="swatch" style={{ background: st?.color ?? 'transparent' }} />
                           <span class="tname">{t.name}</span>
                         </label>
-                        {characters.has(t.id) ? (
-                          <button class="small" onClick={() => void setCharacter(t.id, null)}>
-                            Remove art
-                          </button>
-                        ) : (
-                          <FileButton
-                            label="Add art"
-                            small
-                            accept="image/png,image/jpeg,image/webp,image/gif"
-                            onFile={(f) => void setCharacter(t.id, f)}
-                          />
-                        )}
                       </li>
                     );
                   })}
                 </ul>
-                <p class="hint">
-                  Add art to put a singer's character on the stage. Transparent PNGs look best.
-                </p>
                 <p class="hint">
                   Pitch line: <span class="badge">approximate</span>, rebuilt from the notes
                 </p>
               </section>
             )}
 
+            {song && (
+              <section>
+                <h4>Pictures</h4>
+                <ul class="tracklist">
+                  <li>
+                    <span class="tname">
+                      On the pitch line: {headImage ? 'your picture' : 'fish'}
+                    </span>
+                    {headImage ? (
+                      <button class="small" onClick={() => void setHead(null)}>
+                        Back to fish
+                      </button>
+                    ) : (
+                      <FileButton
+                        label="Use my picture"
+                        small
+                        accept="image/png,image/jpeg,image/webp,image/gif"
+                        onFile={(f) => void setHead(f)}
+                      />
+                    )}
+                  </li>
+                  {scene?.tracks.map((st) => (
+                    <li key={st.track.id}>
+                      <span class="swatch" style={{ background: st.color }} />
+                      <span class="tname">{st.track.name}</span>
+                      {characters.has(st.track.id) ? (
+                        <button class="small" onClick={() => void setCharacter(st.track.id, null)}>
+                          Remove
+                        </button>
+                      ) : (
+                        <FileButton
+                          label="Add picture"
+                          small
+                          accept="image/png,image/jpeg,image/webp,image/gif"
+                          onFile={(f) => void setCharacter(st.track.id, f)}
+                        />
+                      )}
+                    </li>
+                  ))}
+                </ul>
+                <p class="hint">
+                  Singer pictures stand on the stage and dance to the beat; whoever is singing
+                  dances most. Transparent PNGs look best.
+                </p>
+              </section>
+            )}
+
             <section>
               <h4>Show</h4>
-              <label class="check">
-                <input
-                  type="checkbox"
-                  checked={showStage}
-                  onChange={() => setShowStage(!showStage)}
-                />{' '}
-                Character stage
-              </label>
+
               <label class="check">
                 <input
                   type="checkbox"
@@ -382,6 +436,24 @@ export function App() {
                 />{' '}
                 SynthV pitch handles (debug)
               </label>
+            </section>
+
+            <section>
+              <h4>Export video</h4>
+              <ExportPanel
+                scene={scene}
+                settings={{
+                  showLyrics,
+                  showPitchHandles,
+                  cameraMode,
+                  stageLayout,
+                  width: aspect.width,
+                  height: aspect.height,
+                }}
+                player={player}
+                syncOffsetMs={syncOffsetMs}
+                baseName={(loaded?.fileName ?? 'finroll').replace(/\.svp$/i, '')}
+              />
             </section>
 
             <section class="hint">

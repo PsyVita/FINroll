@@ -31,7 +31,29 @@ export type Scene = {
   hi: number;
   /** Planned still shots for the "hold" camera. */
   shots: Shot[];
+  /**
+   * Typical time between two sung words (median, inside phrases). The roll's zoom
+   * is based on it, so busy songs get stretched out and slow songs aren't sparse.
+   */
+  wordGap: number;
+  /** User picture that replaces the fish at the playhead. */
+  headImage?: CharacterImage;
 };
+
+/** Median gap between consecutive word onsets, ignoring rests between phrases. */
+function medianWordGap(tracks: SceneTrack[]): number {
+  const gaps: number[] = [];
+  for (const st of tracks) {
+    const words = st.track.notes.filter((n) => n.lyricKind === 'word');
+    for (let i = 1; i < words.length; i++) {
+      const g = words[i]!.t0 - words[i - 1]!.t0;
+      if (g > 0.02 && g < 1.5) gaps.push(g);
+    }
+  }
+  if (gaps.length === 0) return 0.4;
+  gaps.sort((a, b) => a - b);
+  return gaps[gaps.length >> 1]!;
+}
 
 /**
  * SynthV gives most tracks the same default green, which is useless for telling
@@ -46,6 +68,7 @@ export function buildScene(
   song: Song,
   visibleIds: ReadonlySet<string>,
   characters: ReadonlyMap<string, CharacterImage> = new Map(),
+  headImage?: CharacterImage,
 ): Scene {
   const visible = song.tracks.filter((t) => visibleIds.has(t.id));
   const colors = pickColors(visible);
@@ -71,5 +94,13 @@ export function buildScene(
     }
   if (!Number.isFinite(lo)) [lo, hi] = [57, 76];
 
-  return { song, tracks, lo, hi, shots: planShots(tracks.flatMap((st) => st.track.notes)) };
+  return {
+    song,
+    tracks,
+    lo,
+    hi,
+    shots: planShots(tracks.flatMap((st) => st.track.notes)),
+    wordGap: medianWordGap(tracks),
+    headImage,
+  };
 }

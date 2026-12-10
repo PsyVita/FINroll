@@ -7,6 +7,7 @@
 
 import type { CameraMode } from './camera';
 import { drawClassicRoll } from './classicRoll';
+import type { StageLayout } from './layout';
 import { FONT, INK_NAVY, PAPER } from './riso';
 import type { Scene } from './scene';
 
@@ -20,8 +21,8 @@ export type RenderSettings = {
   showPitchHandles?: boolean;
   /** 'hold' (default) stays still and moves between phrases; 'fixed' never moves. */
   cameraMode?: CameraMode;
-  /** Reserve a space in the frame for the singers' artwork (default true). */
-  showStage?: boolean;
+  /** Space for the singers' artwork: 'side' (default), 'duet' (both sides) or 'off'. */
+  stageLayout?: StageLayout;
 };
 
 // Accept both on-screen and offscreen contexts: the exporter (M4) and the

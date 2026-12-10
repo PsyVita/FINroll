@@ -2,7 +2,10 @@
 //
 // Why Web Audio and not an <audio> element? <audio>.currentTime only updates
 // every ~15-250 ms depending on the browser, which makes notes visibly jitter.
-// AudioContext.currentTime is the sound card's own clock: smooth and exact.
+// AudioContext.currentTime is the sound card's own clock: exact, but it only
+// advances once per audio buffer (every ~10-20 ms in Chrome), so reading it
+// directly each frame still makes motion step unevenly. See `time` below for
+// how we turn it into a smooth clock.
 //
 // The clock also runs with no audio loaded (just silent), so the preview can
 // play a .svp on its own.
@@ -16,6 +19,8 @@ export class Player {
   /** Audio position (s) at the moment playback (re)started, or the paused position. */
   private offset = 0;
   private playing = false;
+  /** Last value handed out by `time`, and when (performance.now ms). */
+  private smooth: { wall: number; t: number } | null = null;
   /** Length of the timeline when there is no audio (the song length). */
   fallbackDuration = 0;
   /** Called when playback stops by itself at the end. */
@@ -43,14 +48,43 @@ export class Player {
     return buffer;
   }
 
-  /** Current audio position in seconds. */
+  /**
+   * Where the audio clock is right now, in audio-file seconds.
+   * getOutputTimestamp() pairs "the sample leaving the speakers" with the
+   * performance.now() moment it was measured, so we can extrapolate to this
+   * exact frame (and it already accounts for output latency, e.g. Bluetooth).
+   */
+  private rawTime(): number {
+    const ts = this.ctx.state === 'running' ? this.ctx.getOutputTimestamp?.() : undefined;
+    let ctxNow: number;
+    if (ts?.contextTime !== undefined && ts.performanceTime) {
+      const ahead = Math.min(0.1, Math.max(0, (performance.now() - ts.performanceTime) / 1000));
+      ctxNow = ts.contextTime + ahead;
+    } else {
+      const latency = this.ctx.outputLatency || this.ctx.baseLatency || 0;
+      ctxNow = this.ctx.currentTime - latency;
+    }
+    return this.offset + (ctxNow - this.startedAt);
+  }
+
+  /** Current audio position in seconds — smooth enough to animate with. */
   get time(): number {
     if (!this.playing) return this.offset;
-    // outputLatency = time between "scheduled" and "actually coming out of the speakers".
-    // Subtracting it keeps the picture in sync with what you hear (matters on Bluetooth).
-    const latency = this.ctx.outputLatency || this.ctx.baseLatency || 0;
-    const t = this.offset + (this.ctx.currentTime - this.startedAt) - latency;
-    return Math.max(this.offset, Math.min(t, this.duration));
+    const clamp = (t: number) => Math.max(this.offset, Math.min(t, this.duration));
+    const raw = clamp(this.rawTime());
+    const now = performance.now();
+    let t = raw;
+    const s = this.smooth;
+    if (s) {
+      // Predict from the last frame using the wall clock, then nudge 10% towards
+      // the audio clock. Small differences are jitter and get smoothed away;
+      // large ones (a stall, a seek) snap straight to the audio clock.
+      const predicted = s.t + (now - s.wall) / 1000;
+      const err = raw - predicted;
+      t = Math.abs(err) < 0.05 ? Math.max(s.t, predicted + err * 0.1) : raw;
+    }
+    this.smooth = { wall: now, t };
+    return clamp(t);
   }
 
   play() {
@@ -58,6 +92,7 @@ export class Player {
     if (this.offset >= this.duration - 0.01) this.offset = 0; // replay from start at the end
     void this.ctx.resume(); // browsers start the context suspended until a click
     this.startedAt = this.ctx.currentTime;
+    this.smooth = null;
     if (this.buffer) {
       const src = this.ctx.createBufferSource();
       src.buffer = this.buffer;
@@ -73,6 +108,7 @@ export class Player {
     this.offset = this.time;
     this.stopSource();
     this.playing = false;
+    this.smooth = null;
   }
 
   seek(t: number) {

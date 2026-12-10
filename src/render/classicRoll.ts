@@ -10,13 +10,14 @@
 // Pure: everything is computed from (scene, settings, t). t is SONG time.
 
 import { midiName } from '../core/music';
+import { pitchAt } from '../core/pitch/curve';
 import { beatBlicks, blicksToSeconds, secondsToBlicks } from '../core/timeline';
 import { cameraRange } from './camera';
-import { drawCharacterStage } from './characterStage';
+import { drawCharacterStage, pickCast } from './characterStage';
 import type { Ctx2D, RenderSettings } from './engine';
 import { computeLayout } from './layout';
 import { FONT, halftone, INK_NAVY, PAPER, paperGrain } from './riso';
-import type { Scene, SceneTrack } from './scene';
+import type { CharacterImage, Scene, SceneTrack } from './scene';
 
 const isBlackKey = (midi: number) => [1, 3, 6, 8, 10].includes(((midi % 12) + 12) % 12);
 
@@ -36,10 +37,14 @@ function firstVisible(st: SceneTrack, from: number): number {
 
 export function drawClassicRoll(ctx: Ctx2D, scene: Scene, s: RenderSettings, t: number) {
   const { width: w, height: h } = s;
-  const L = computeLayout(w, h, s.showStage !== false);
+  const L = computeLayout(w, h, s.stageLayout ?? 'side');
   const { u, roll, keys, playX } = L;
 
-  const secondsVisible = s.secondsVisible ?? (L.portrait ? 3.6 : 5.5);
+  // Zoom: give a typical word about 10u of width so lyrics fit and notes read
+  // as lines, not dots. Clamped so very slow or very fast songs stay sensible.
+  const autoSeconds = (roll.w / (u * 10)) * scene.wordGap;
+  const secondsVisible =
+    s.secondsVisible ?? Math.max(L.portrait ? 1.8 : 2.5, Math.min(L.portrait ? 5 : 8, autoSeconds));
   const pxPerSec = roll.w / secondsVisible;
   const xOf = (time: number) => playX + (time - t) * pxPerSec;
   const tLeft = t - (playX - roll.x) / pxPerSec;
@@ -218,17 +223,24 @@ export function drawClassicRoll(ctx: Ctx2D, scene: Scene, s: RenderSettings, t: 
     ctx.textAlign = 'left';
     for (const st of scene.tracks) {
       const notes = st.track.notes;
-      let lastRight = -Infinity; // skip a lyric that would collide with the previous one
+      // Every word is shown. Words sit on one of two rows under their note: if
+      // the first row is taken there, the word drops to the second row; only if
+      // both are taken is it nudged right just enough to clear.
+      const rowRight = [-Infinity, -Infinity];
       for (let i = firstVisible(st, tLeft); i < notes.length; i++) {
         const n = notes[i]!;
         if (n.t0 > tRight) break;
         if (n.lyricKind !== 'word' || n.t1 < tLeft) continue;
-        const x = xOf(n.t0);
         const tw = ctx.measureText(n.lyric).width;
-        if (x < lastRight + fontPx * 0.3) continue;
-        lastRight = x + tw;
+        const gap = fontPx * 0.3;
+        const want = xOf(n.t0);
+        let row = 0;
+        if (want < rowRight[0]! + gap)
+          row = want >= rowRight[1]! + gap ? 1 : rowRight[1]! < rowRight[0]! ? 1 : 0;
+        const x = Math.max(want, rowRight[row]! + gap);
+        rowRight[row] = x + tw;
         const active = t >= n.t0 && t < n.t1;
-        const ty = yOf(n.midi) + nh / 2 + u * 0.35;
+        const ty = yOf(n.midi) + nh / 2 + u * 0.35 + row * fontPx * 1.1;
         // A paper patch behind the word keeps it readable when it sits over another note.
         ctx.globalAlpha = 0.85;
         ctx.fillStyle = PAPER;
@@ -259,21 +271,20 @@ export function drawClassicRoll(ctx: Ctx2D, scene: Scene, s: RenderSettings, t: 
   ctx.closePath();
   ctx.fill();
 
-  // --- Fish riding each pitch line at the playhead ------------------------------
+  // --- Fish (or the user's picture) riding each pitch line at the playhead -------
   for (const st of scene.tracks) {
-    const p = st.pitch;
-    const at = (time: number) => p.midi[Math.round((time - p.start) * p.rate)];
-    const v = at(t);
-    if (v === undefined || Number.isNaN(v)) continue;
-    // Tilt the fish along the pitch slope (looking 40 ms either side).
-    const before = at(t - 0.04);
-    const after = at(t + 0.04);
-    const dy =
-      before !== undefined && after !== undefined && !Number.isNaN(before) && !Number.isNaN(after)
-        ? yOf(after) - yOf(before)
-        : 0;
-    const angle = Math.max(-0.6, Math.min(0.6, Math.atan2(dy, 0.08 * pxPerSec)));
-    drawFish(ctx, playX, yOf(v), u * 2, angle, st.color, t);
+    // pitchAt interpolates between the 200 Hz samples, so the fish glides
+    // instead of stepping from sample to sample.
+    const v = pitchAt(st.pitch, t);
+    if (Number.isNaN(v)) continue;
+    // Tilt along the pitch slope, measured over ±90 ms so tiny wiggles
+    // (vibrato) don't make it shake. Eased so it never flips abruptly.
+    const before = pitchAt(st.pitch, t - 0.09);
+    const after = pitchAt(st.pitch, t + 0.09);
+    const dy = Number.isNaN(before) || Number.isNaN(after) ? 0 : yOf(after) - yOf(before);
+    const angle = 0.6 * Math.tanh(Math.atan2(dy, 0.18 * pxPerSec) / 0.6);
+    if (scene.headImage) drawHeadImage(ctx, scene.headImage, playX, yOf(v), u * 4.2, angle);
+    else drawFish(ctx, playX, yOf(v), u * 2, angle, st.color, t);
   }
   ctx.restore(); // end roll clip
 
@@ -305,7 +316,15 @@ export function drawClassicRoll(ctx: Ctx2D, scene: Scene, s: RenderSettings, t: 
   ctx.fillRect(keys.x + keys.w - u * 0.12, keys.y, u * 0.12, keys.h);
   ctx.restore();
 
-  if (L.stage) drawCharacterStage(ctx, scene, L.stage, u, t);
+  if (L.stages.length === 2) {
+    // Duet: the two main singers, one on each side, facing the roll.
+    const [a, b] = pickCast(scene, 2, true);
+    if (a) drawCharacterStage(ctx, scene, L.stages[0]!, u, t, [a], 'right');
+    if (b) drawCharacterStage(ctx, scene, L.stages[1]!, u, t, [b], 'left');
+  } else if (L.stages[0]) {
+    const st = L.stages[0];
+    drawCharacterStage(ctx, scene, st, u, t, pickCast(scene, 4), st.x > 0 ? 'left' : null);
+  }
 }
 
 /** A small round fish, nose pointing right (towards what is about to be sung). */
@@ -322,37 +341,80 @@ function drawFish(
   ctx.translate(x, y);
   ctx.rotate(angle);
   const wag = Math.sin(t * Math.PI * 2 * 2.2) * 0.35; // tail wag, 2.2 times a second
-  // Tail
-  ctx.save();
-  ctx.translate(-size * 0.75, 0);
-  ctx.rotate(wag);
-  ctx.beginPath();
-  ctx.moveTo(size * 0.15, 0);
-  ctx.lineTo(-size * 0.75, -size * 0.6);
-  ctx.lineTo(-size * 0.75, size * 0.6);
-  ctx.closePath();
-  ctx.fillStyle = ink;
-  ctx.fill();
-  ctx.restore();
-  // Off-register navy body, then ink body
+  const line = Math.max(2, size * 0.14);
+
+  const tail = () => {
+    ctx.save();
+    ctx.translate(-size * 0.8, 0);
+    ctx.rotate(wag);
+    ctx.beginPath();
+    ctx.moveTo(size * 0.2, 0);
+    ctx.lineTo(-size * 0.75, -size * 0.6);
+    ctx.quadraticCurveTo(-size * 0.55, 0, -size * 0.75, size * 0.6);
+    ctx.closePath();
+    ctx.restore();
+  };
+  const body = (dx = 0, dy = 0) => {
+    ctx.beginPath();
+    ctx.ellipse(dx, dy, size, size * 0.68, 0, 0, Math.PI * 2);
+  };
+
+  // 1. A thick paper-coloured halo around the whole fish separates it from a
+  //    note of the same ink colour underneath (otherwise body and tail vanish).
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = PAPER;
+  ctx.lineWidth = line * 3.2;
+  tail();
+  ctx.stroke();
+  body();
+  ctx.stroke();
+  // 2. Off-register navy shadow, then the ink fills.
   ctx.fillStyle = INK_NAVY;
-  ctx.globalAlpha = 0.85;
-  ctx.beginPath();
-  ctx.ellipse(size * 0.18, size * 0.18, size, size * 0.68, 0, 0, Math.PI * 2);
+  body(size * 0.16, size * 0.16);
   ctx.fill();
-  ctx.globalAlpha = 1;
   ctx.fillStyle = ink;
-  ctx.beginPath();
-  ctx.ellipse(0, 0, size, size * 0.68, 0, 0, Math.PI * 2);
+  tail();
   ctx.fill();
+  body();
+  ctx.fill();
+  // 3. Navy line art on top: tail, body, gill and fin, so the shape reads on any colour.
+  ctx.strokeStyle = INK_NAVY;
+  ctx.lineWidth = line;
+  tail();
+  ctx.stroke();
+  body();
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(size * 0.05, 0, size * 0.42, -1.0, 1.0); // gill
+  ctx.stroke();
   // Eye
   ctx.fillStyle = PAPER;
   ctx.beginPath();
-  ctx.arc(size * 0.45, -size * 0.15, size * 0.24, 0, Math.PI * 2);
+  ctx.arc(size * 0.48, -size * 0.16, size * 0.24, 0, Math.PI * 2);
   ctx.fill();
+  ctx.stroke();
   ctx.fillStyle = INK_NAVY;
   ctx.beginPath();
-  ctx.arc(size * 0.52, -size * 0.15, size * 0.11, 0, Math.PI * 2);
+  ctx.arc(size * 0.54, -size * 0.16, size * 0.11, 0, Math.PI * 2);
   ctx.fill();
+  ctx.restore();
+}
+
+/** The user's own picture in place of the fish, fitted into a size×size box. */
+function drawHeadImage(
+  ctx: Ctx2D,
+  img: CharacterImage,
+  x: number,
+  y: number,
+  size: number,
+  angle: number,
+) {
+  const scale = Math.min(size / img.width, size / img.height);
+  const dw = img.width * scale;
+  const dh = img.height * scale;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle * 0.5); // a gentler tilt than the fish: pictures look odd when steep
+  ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
   ctx.restore();
 }
