@@ -1,94 +1,114 @@
-// Vertical camera: which pitch range is on screen at time t (PLAN.md §7.3,
-// "follow-pitch" mode in its simplest form).
+// Vertical camera: which pitch range is on screen at time t (PLAN.md §7.3).
 //
-// Showing the whole song's range makes lanes tiny, so we zoom to the notes
-// near the playhead. To avoid jumps we:
-//   1. pre-bin the song into 0.5 s slices with min/max pitch (once, in the Scene);
-//   2. take the raw min/max over a window around t;
-//   3. average that raw range over the surrounding seconds → smooth glides.
-// It's a pure function of t, so preview and export frame N always match.
+// Two modes:
+//  - 'fixed': the whole song's range, never moves.
+//  - 'hold':  the camera stays perfectly still for as long as the music fits,
+//             and only moves when the melody leaves the frame. Moves happen
+//             right after a phrase ends, with a short ease.
+//
+// "Hold" works on *shots*, planned once per scene:
+//   1. Split the notes into phrases at rests longer than PHRASE_GAP.
+//   2. Walk through the phrases, growing one shot's pitch range while the
+//      combined range still fits in MAX_SPAN semitones. When the next phrase
+//      would not fit, start a new shot.
+//   3. Between shots, glide during the rest after the last phrase.
+// The result is a list of still frames with a few eased moves — deterministic,
+// so the preview and export always match.
 
-export type PitchBins = {
-  binSize: number; // seconds
-  lo: Float32Array; // NaN = no notes in this bin
-  hi: Float32Array;
-};
+export type CameraMode = 'hold' | 'fixed';
 
 export const CAMERA = {
-  binSize: 0.5,
-  lookBehind: 3, // seconds of past included in the raw window
-  lookAhead: 7, // seconds of future
-  smoothRadius: 2.5, // seconds averaged on each side
-  minSpan: 14, // semitones always visible
-  margin: 2, // semitones above/below the notes
+  phraseGap: 0.5, // s of silence that ends a phrase
+  maxSpan: 16, // semitones a shot may cover before we'd rather move
+  minSpan: 10,
+  margin: 1.5, // semitones above/below the notes
+  moveMin: 0.35, // s, shortest move
+  moveMax: 0.8, // s, longest move
 };
 
-export function buildPitchBins(
-  notes: { t0: number; t1: number; midi: number }[],
-  durationSec: number,
-): PitchBins {
-  const n = Math.ceil(durationSec / CAMERA.binSize) + 1;
-  const lo = new Float32Array(n).fill(NaN);
-  const hi = new Float32Array(n).fill(NaN);
-  for (const note of notes) {
-    const a = Math.max(0, Math.floor(note.t0 / CAMERA.binSize));
-    const b = Math.min(n - 1, Math.floor(note.t1 / CAMERA.binSize));
-    for (let i = a; i <= b; i++) {
-      lo[i] = Number.isNaN(lo[i]!) ? note.midi : Math.min(lo[i]!, note.midi);
-      hi[i] = Number.isNaN(hi[i]!) ? note.midi : Math.max(hi[i]!, note.midi);
+export type Shot = {
+  /** Camera is fully settled on this shot from `settled` until the next shot's `moveStart`. */
+  moveStart: number;
+  settled: number;
+  lo: number;
+  hi: number;
+};
+
+type Span = { t0: number; t1: number; midi: number };
+
+function framed(lo: number, hi: number): [number, number] {
+  let a = lo - CAMERA.margin;
+  let b = hi + CAMERA.margin;
+  if (b - a < CAMERA.minSpan) {
+    const mid = (a + b) / 2;
+    a = mid - CAMERA.minSpan / 2;
+    b = mid + CAMERA.minSpan / 2;
+  }
+  return [a, b];
+}
+
+export function planShots(notes: Span[]): Shot[] {
+  const sorted = [...notes].sort((a, b) => a.t0 - b.t0);
+  if (sorted.length === 0) return [];
+
+  // 1. phrases
+  type Phrase = { t0: number; t1: number; lo: number; hi: number };
+  const phrases: Phrase[] = [];
+  for (const n of sorted) {
+    const p = phrases[phrases.length - 1];
+    if (p && n.t0 - p.t1 <= CAMERA.phraseGap) {
+      p.t1 = Math.max(p.t1, n.t1);
+      p.lo = Math.min(p.lo, n.midi);
+      p.hi = Math.max(p.hi, n.midi);
+    } else {
+      phrases.push({ t0: n.t0, t1: n.t1, lo: n.midi, hi: n.midi });
     }
   }
-  return { binSize: CAMERA.binSize, lo, hi };
-}
 
-/** Raw (unsmoothed) note range around time t, or null if no notes nearby. */
-function rawRange(bins: PitchBins, t: number): [number, number] | null {
-  const a = Math.max(0, Math.floor((t - CAMERA.lookBehind) / bins.binSize));
-  const b = Math.min(bins.lo.length - 1, Math.floor((t + CAMERA.lookAhead) / bins.binSize));
-  let lo = Infinity;
-  let hi = -Infinity;
-  for (let i = a; i <= b; i++) {
-    const l = bins.lo[i]!;
-    if (Number.isNaN(l)) continue;
-    lo = Math.min(lo, l);
-    hi = Math.max(hi, bins.hi[i]!);
+  // 2. group phrases into shots
+  const groups: Phrase[] = [];
+  for (const p of phrases) {
+    const g = groups[groups.length - 1];
+    if (g && Math.max(g.hi, p.hi) - Math.min(g.lo, p.lo) + 2 * CAMERA.margin <= CAMERA.maxSpan) {
+      g.t1 = Math.max(g.t1, p.t1);
+      g.lo = Math.min(g.lo, p.lo);
+      g.hi = Math.max(g.hi, p.hi);
+    } else {
+      groups.push({ ...p });
+    }
   }
-  return lo === Infinity ? null : [lo, hi];
+
+  // 3. moves: start when the previous shot's last note ends
+  return groups.map((g, i) => {
+    const [lo, hi] = framed(g.lo, g.hi);
+    if (i === 0) return { moveStart: -Infinity, settled: -Infinity, lo, hi };
+    const prevEnd = groups[i - 1]!.t1;
+    const gap = g.t0 - prevEnd;
+    const dur = Math.min(CAMERA.moveMax, Math.max(CAMERA.moveMin, gap));
+    return { moveStart: prevEnd, settled: prevEnd + dur, lo, hi };
+  });
 }
 
-/**
- * Visible pitch range [lo, hi] (fractional MIDI) at time t.
- *
- * The raw range only changes when the window edges cross a bin boundary, i.e.
- * it is a step function of time. Averaging it over [t - r, t + r] *exactly*
- * (sum of step value × step length) turns the steps into straight ramps, so
- * the camera glides instead of jumping. (lookBehind/lookAhead are multiples of
- * binSize, so the steps fall exactly on multiples of binSize.)
- */
+/** Smooth start and stop (no sudden jolt at either end of a move). */
+const smootherstep = (u: number) => u * u * u * (u * (u * 6 - 15) + 10);
+
 export function cameraRange(
-  bins: PitchBins,
+  shots: Shot[],
   t: number,
   fallback: [number, number],
 ): [number, number] {
-  const r = CAMERA.smoothRadius;
-  const from = t - r;
-  const to = t + r;
-  let sumLo = 0;
-  let sumHi = 0;
-  let a = from;
-  while (a < to) {
-    const b = Math.min(to, (Math.floor(a / bins.binSize + 1e-9) + 1) * bins.binSize);
-    const range = rawRange(bins, (a + b) / 2) ?? fallback;
-    sumLo += range[0] * (b - a);
-    sumHi += range[1] * (b - a);
-    a = b;
+  if (shots.length === 0) return framed(fallback[0], fallback[1]);
+  // Last shot whose move has started (binary search).
+  let lo = 0;
+  let hi = shots.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (shots[mid]!.moveStart <= t) lo = mid;
+    else hi = mid - 1;
   }
-  let lo = sumLo / (2 * r) - CAMERA.margin;
-  let hi = sumHi / (2 * r) + CAMERA.margin;
-  if (hi - lo < CAMERA.minSpan) {
-    const mid = (lo + hi) / 2;
-    lo = mid - CAMERA.minSpan / 2;
-    hi = mid + CAMERA.minSpan / 2;
-  }
-  return [lo, hi];
+  const cur = shots[lo]!;
+  if (lo === 0 || t >= cur.settled) return [cur.lo, cur.hi];
+  const prev = shots[lo - 1]!;
+  const u = smootherstep((t - cur.moveStart) / (cur.settled - cur.moveStart));
+  return [prev.lo + (cur.lo - prev.lo) * u, prev.hi + (cur.hi - prev.hi) * u];
 }

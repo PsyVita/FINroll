@@ -15,6 +15,7 @@
     "format:check": "prettier --check ."
   },
   "dependencies": {
+    "@fontsource/m-plus-rounded-1c": "^5.3.1",
     "preact": "^11.3.0"
   },
   "devDependencies": {

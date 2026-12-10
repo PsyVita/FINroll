@@ -5,7 +5,9 @@
 // export match exactly. So: no Math.random, no Date.now (ESLint blocks both in
 // this folder) — anything time-dependent is computed from `t`.
 
+import type { CameraMode } from './camera';
 import { drawClassicRoll } from './classicRoll';
+import { FONT, INK_NAVY, PAPER } from './riso';
 import type { Scene } from './scene';
 
 export type RenderSettings = {
@@ -14,8 +16,12 @@ export type RenderSettings = {
   /** Seconds of song visible across the roll. Default depends on orientation. */
   secondsVisible?: number;
   showLyrics?: boolean;
-  /** Debug overlay: SynthV 2 pitch-tool handles as red dots. */
+  /** Debug overlay: SynthV 2 pitch-tool handles as dots. */
   showPitchHandles?: boolean;
+  /** 'hold' (default) stays still and moves between phrases; 'fixed' never moves. */
+  cameraMode?: CameraMode;
+  /** Reserve a space in the frame for the singers' artwork (default true). */
+  showStage?: boolean;
 };
 
 // Accept both on-screen and offscreen contexts: the exporter (M4) and the
@@ -30,14 +36,15 @@ export function render(ctx: Ctx2D, scene: Scene | null, settings: RenderSettings
 
 function drawEmpty(ctx: Ctx2D, { width: w, height: h }: RenderSettings) {
   const u = Math.min(w, h) / 100;
-  ctx.fillStyle = '#15171c';
+  ctx.fillStyle = PAPER;
   ctx.fillRect(0, 0, w, h);
-  ctx.fillStyle = '#ffffff';
+  ctx.fillStyle = INK_NAVY;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = `bold ${8 * u}px system-ui, sans-serif`;
+  ctx.font = `800 ${8 * u}px ${FONT}`;
   ctx.fillText('finroll', w / 2, h / 2 - 4 * u);
-  ctx.font = `${3 * u}px system-ui, sans-serif`;
-  ctx.fillStyle = 'rgba(255,255,255,0.6)';
+  ctx.font = `500 ${3 * u}px ${FONT}`;
+  ctx.globalAlpha = 0.6;
   ctx.fillText('Open a .svp to begin', w / 2, h / 2 + 4 * u);
+  ctx.globalAlpha = 1;
 }

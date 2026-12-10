@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { ASPECT_PRESETS, getAspect, type AspectId } from '../core/aspect';
 import { formatTime } from '../core/music';
 import { loadSvp, SvpParseError, type LoadResult } from '../core/svp';
-import { buildScene } from '../render/scene';
+import type { CameraMode } from '../render/camera';
+import { FONT } from '../render/riso';
+import { buildScene, type CharacterImage } from '../render/scene';
 import { DebugView } from './DebugView';
 import { Player } from './player';
 import { Stage } from './Stage';
@@ -44,9 +46,15 @@ export function App() {
   const [syncOffsetMs, setSyncOffsetMs] = useState(0);
   const [showLyrics, setShowLyrics] = useState(true);
   const [showPitchHandles, setShowPitchHandles] = useState(false);
+  const [cameraMode, setCameraMode] = useState<CameraMode>('hold');
+  const [showStage, setShowStage] = useState(true);
+  const [characters, setCharacters] = useState<Map<string, CharacterImage>>(new Map());
 
   const song = loaded?.result.song ?? null;
-  const scene = useMemo(() => (song ? buildScene(song, visibleIds) : null), [song, visibleIds]);
+  const scene = useMemo(
+    () => (song ? buildScene(song, visibleIds, characters) : null),
+    [song, visibleIds, characters],
+  );
   const aspect = getAspect(aspectId);
 
   // Remember the sync offset per project file name.
@@ -75,7 +83,17 @@ export function App() {
     try {
       if (file.name.toLowerCase().endsWith('.svp')) {
         const result = loadSvp(await file.text());
+        // Canvas text only uses a web font once it's loaded, and Japanese glyphs load
+        // on demand — so ask for exactly the characters this song's lyrics use.
+        const chars = [
+          ...new Set(result.song.tracks.flatMap((t) => t.notes.map((n) => n.lyric)).join('')),
+        ].join('');
+        await Promise.all([
+          document.fonts.load(`500 16px ${FONT}`, chars + 'finroll'),
+          document.fonts.load(`800 16px ${FONT}`, chars + 'finroll'),
+        ]).catch(() => undefined);
         setLoaded({ fileName: file.name, result });
+        setCharacters(new Map());
         setVisibleIds(new Set(result.song.tracks.filter((t) => t.visible).map((t) => t.id)));
         setSyncOffsetMs(Number(storage.get(`finroll:offset:${file.name}`) ?? 0) || 0);
         player.seek(0);
@@ -152,6 +170,21 @@ export function App() {
     [player],
   );
 
+  async function setCharacter(trackId: string, file: File | null) {
+    const next = new Map(characters);
+    if (file) {
+      try {
+        next.set(trackId, await createImageBitmap(file));
+      } catch {
+        setError(
+          `Could not read "${file.name}" as an image. Use a PNG (transparent background works best), JPG or WebP.`,
+        );
+        return;
+      }
+    } else next.delete(trackId);
+    setCharacters(next);
+  }
+
   const toggleTrack = (id: string) =>
     setVisibleIds((prev) => {
       const next = new Set(prev);
@@ -198,7 +231,7 @@ export function App() {
               scene={scene}
               aspect={aspect}
               syncOffsetMs={syncOffsetMs}
-              settings={{ showLyrics, showPitchHandles }}
+              settings={{ showLyrics, showPitchHandles, cameraMode, showStage }}
               onFrame={onFrame}
             />
             <Transport
@@ -206,6 +239,19 @@ export function App() {
               playing={playing}
               onToggle={togglePlay}
               refs={{ time: timeRef, scrub: scrubRef }}
+              audio={
+                audioName ? (
+                  <span class="muted audio-name" title={audioName}>
+                    ♪ {audioName}
+                  </span>
+                ) : (
+                  <FileButton
+                    label="Add audio to hear it"
+                    accept="audio/*,.wav,.mp3,.m4a,.flac"
+                    onFile={openFile}
+                  />
+                )
+              }
             />
           </div>
           <aside class="sidebar">
@@ -222,6 +268,19 @@ export function App() {
                     {p.label}
                   </option>
                 ))}
+              </select>
+            </section>
+
+            <section>
+              <h4>Camera</h4>
+              <select
+                value={cameraMode}
+                onChange={(e) =>
+                  setCameraMode((e.currentTarget as HTMLSelectElement).value as CameraMode)
+                }
+              >
+                <option value="hold">Still, moves only when the melody leaves the frame</option>
+                <option value="fixed">Fixed on the whole song</option>
               </select>
             </section>
 
@@ -271,20 +330,42 @@ export function App() {
                           />
                           <span class="swatch" style={{ background: st?.color ?? 'transparent' }} />
                           <span class="tname">{t.name}</span>
-                          <span class="muted"> · {t.notes.length}</span>
                         </label>
+                        {characters.has(t.id) ? (
+                          <button class="small" onClick={() => void setCharacter(t.id, null)}>
+                            Remove art
+                          </button>
+                        ) : (
+                          <FileButton
+                            label="Add art"
+                            small
+                            accept="image/png,image/jpeg,image/webp,image/gif"
+                            onFile={(f) => void setCharacter(t.id, f)}
+                          />
+                        )}
                       </li>
                     );
                   })}
                 </ul>
                 <p class="hint">
-                  Pitch line: <span class="badge">approximate</span> (rebuilt from notes)
+                  Add art to put a singer's character on the stage. Transparent PNGs look best.
+                </p>
+                <p class="hint">
+                  Pitch line: <span class="badge">approximate</span>, rebuilt from the notes
                 </p>
               </section>
             )}
 
             <section>
               <h4>Show</h4>
+              <label class="check">
+                <input
+                  type="checkbox"
+                  checked={showStage}
+                  onChange={() => setShowStage(!showStage)}
+                />{' '}
+                Character stage
+              </label>
               <label class="check">
                 <input
                   type="checkbox"
@@ -317,13 +398,15 @@ function FileButton({
   label,
   accept,
   onFile,
+  small = false,
 }: {
   label: string;
   accept: string;
   onFile: (f: File) => void;
+  small?: boolean;
 }) {
   return (
-    <label class="button">
+    <label class={small ? 'button small' : 'button'}>
       {label}
       <input
         type="file"

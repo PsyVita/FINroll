@@ -370,3 +370,26 @@ kbd {
     border-top: 1px solid var(--border);
   }
 }
+
+.tracklist li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.tracklist li label {
+  min-width: 0;
+}
+.button.small,
+button.small {
+  font-size: 12px;
+  padding: 1px 8px;
+  flex-shrink: 0;
+}
+.audio-name {
+  font-size: 13px;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

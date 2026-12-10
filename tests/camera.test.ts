@@ -1,32 +1,44 @@
 import { describe, expect, it } from 'vitest';
-import { buildPitchBins, cameraRange, CAMERA } from '../src/render/camera';
+import { cameraRange, planShots, CAMERA } from '../src/render/camera';
 
-describe('camera', () => {
-  // Low phrase, then a jump up an octave at 20 s.
-  const notes = [
-    ...Array.from({ length: 20 }, (_, i) => ({ t0: i, t1: i + 0.8, midi: 60 + (i % 3) })),
-    ...Array.from({ length: 20 }, (_, i) => ({ t0: 20 + i, t1: 20.8 + i, midi: 74 + (i % 3) })),
-  ];
-  const bins = buildPitchBins(notes, 40);
+// Two low phrases, then a high phrase an octave up, then low again.
+const phrase = (start: number, base: number) =>
+  Array.from({ length: 6 }, (_, i) => ({
+    t0: start + i * 0.4,
+    t1: start + i * 0.4 + 0.35,
+    midi: base + (i % 3),
+  }));
+const notes = [...phrase(0, 60), ...phrase(4, 61), ...phrase(8, 80), ...phrase(12, 60)];
+const shots = planShots(notes);
 
-  it('keeps the nearby notes on screen with at least minSpan', () => {
-    const [lo, hi] = cameraRange(bins, 5, [40, 90]);
-    expect(lo).toBeLessThanOrEqual(60);
-    expect(hi).toBeGreaterThanOrEqual(62);
-    expect(hi - lo).toBeGreaterThanOrEqual(CAMERA.minSpan - 1e-9);
+describe('hold camera', () => {
+  it('merges phrases that fit together into one shot', () => {
+    expect(shots).toHaveLength(3); // [0-4 low], [8 high], [12 low]
   });
 
-  it('moves smoothly: no jump bigger than 0.2 semitone between 60 fps frames', () => {
-    let prev = cameraRange(bins, 0, [40, 90]);
-    for (let f = 1; f < 40 * 60; f++) {
-      const cur = cameraRange(bins, f / 60, [40, 90]);
-      expect(Math.abs(cur[0] - prev[0])).toBeLessThan(0.2);
-      expect(Math.abs(cur[1] - prev[1])).toBeLessThan(0.2);
-      prev = cur;
+  it('keeps every note of a shot in frame', () => {
+    for (const n of notes) {
+      const [lo, hi] = cameraRange(shots, n.t0 + 0.01, [40, 90]);
+      expect(n.midi).toBeGreaterThanOrEqual(lo);
+      expect(n.midi).toBeLessThanOrEqual(hi);
     }
   });
 
-  it('is deterministic', () => {
-    expect(cameraRange(bins, 19.37, [40, 90])).toEqual(cameraRange(bins, 19.37, [40, 90]));
+  it('is perfectly still inside a shot', () => {
+    const a = cameraRange(shots, 1, [40, 90]);
+    for (let t = 1; t < 6; t += 0.1) expect(cameraRange(shots, t, [40, 90])).toEqual(a);
+  });
+
+  it('moves only after the phrase ends, within moveMax, without jumps', () => {
+    const end = 4 + 5 * 0.4 + 0.35; // last note of shot 1
+    expect(cameraRange(shots, end - 0.01, [40, 90])).toEqual(cameraRange(shots, 1, [40, 90]));
+    const settled = cameraRange(shots, end + CAMERA.moveMax + 0.01, [40, 90]);
+    expect(settled).toEqual(cameraRange(shots, 9, [40, 90]));
+    let prev = cameraRange(shots, end, [40, 90]);
+    for (let f = 1; f < 60; f++) {
+      const cur = cameraRange(shots, end + f / 60, [40, 90]);
+      expect(Math.abs(cur[0] - prev[0])).toBeLessThan(1.2);
+      prev = cur;
+    }
   });
 });
