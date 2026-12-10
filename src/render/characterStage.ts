@@ -9,7 +9,7 @@ import { BLICKS_PER_QUARTER } from '../core/svp/types';
 import { bpmAt, secondsToBlicks } from '../core/timeline';
 import { dancePose, type BeatParams, type DanceStyle, type Pose } from './dance';
 import type { Ctx2D } from './engine';
-import type { Rect } from './layout';
+import { STAGE_FOOT, type Rect } from './layout';
 import { FONT, halftone, INK_NAVY, PAPER } from './riso';
 import type { Scene, SceneTrack } from './scene';
 
@@ -112,20 +112,14 @@ export function drawCharacterStage(
   u: number,
   t: number,
   cast: SceneTrack[],
-  rule: 'left' | 'right' | null,
   opts: StageOptions,
 ) {
   if (cast.length === 0) return;
 
-  // A floor line for everyone to stand on, and name tags below it.
-  const tagH = u * 5;
-  const floorY = r.y + r.h - tagH;
-  ctx.fillStyle = INK_NAVY;
-  ctx.fillRect(r.x + u * 2, floorY, r.w - u * 4, u * 0.18);
-  if (rule === 'left') ctx.fillRect(r.x, r.y, u * 0.18, r.h);
-  if (rule === 'right') ctx.fillRect(r.x + r.w - u * 0.18, r.y, u * 0.18, r.h);
-
-  const slotW = (r.w - u * 4) / cast.length;
+  // No box, floor line or name tags: the characters stand straight on the
+  // piano roll, feet a hair above the bottom of their spot.
+  const floorY = r.y + r.h - u * STAGE_FOOT;
+  const slotW = r.w / cast.length;
   const slotH = floorY - r.y - u * 3;
   // Breathing room around each picture: space above for jumps and lifts,
   // and a gap at the sides so art never touches the panel edge or a neighbour.
@@ -150,7 +144,7 @@ export function drawCharacterStage(
   const beatsPerBar = seg ? (seg.numerator * 4) / seg.denominator : 4;
 
   cast.forEach((st, i) => {
-    const cx = r.x + u * 2 + slotW * (i + 0.5);
+    const cx = r.x + slotW * (i + 0.5);
     const sing = singingAmount(st, t);
     // Neighbours mirror each other, which reads as choreography, not copies.
     // Singers dance fully; resting singers barely move.
@@ -191,33 +185,6 @@ export function drawCharacterStage(
     else drawBadge(ctx, st, 0, -r0 - u * 1.5, r0, u);
     ctx.restore();
 
-    // Name tag: ink dot + lowercase name.
-    // Shrink long names to fit the slot (down to a readable minimum), then
-    // shorten with an ellipsis, rather than squashing the letters.
-    let name = st.track.name.toLowerCase();
-    let fontPx = u * (r.w > r.h ? 2.6 : 2.2);
-    const room = () => slotW - fontPx * 1.6;
-    ctx.textBaseline = 'middle';
-    ctx.textAlign = 'left';
-    ctx.font = `800 ${fontPx}px ${FONT}`;
-    while (fontPx > u * 1.6 && ctx.measureText(name).width > room()) {
-      fontPx *= 0.92;
-      ctx.font = `800 ${fontPx}px ${FONT}`;
-    }
-    if (ctx.measureText(name).width > room()) {
-      while (name.length > 1 && ctx.measureText(name + '…').width > room())
-        name = name.slice(0, -1);
-      name = name.trimEnd() + '…';
-    }
-    const tw = ctx.measureText(name).width;
-    const tagY = floorY + tagH / 2;
-    const startX = cx - (tw + fontPx * 1.1) / 2;
-    ctx.fillStyle = st.color;
-    ctx.beginPath();
-    ctx.arc(startX + fontPx * 0.35, tagY, fontPx * 0.35, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = INK_NAVY;
-    ctx.fillText(name, startX + fontPx * 1.1, tagY);
     ctx.globalAlpha = 1;
   });
 }

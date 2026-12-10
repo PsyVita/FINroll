@@ -1,101 +1,85 @@
 // Where things go in the frame, for each aspect ratio.
 //
-//  16:9 / 1:1                     9:16 (Shorts)
-//  ┌──────────────────┬──────┐    ┌──────────┐
-//  │k│ piano roll      │stage │    │k│ roll    │
-//  │e│                 │(the  │    │e│         │
-//  │y│                 │singer│    │y│         │
-//  │s│                 │ art) │    ├──────────┤
-//  └──────────────────┴──────┘    │  stage   │
-//                                 ├──────────┤
-//                                 │ Shorts UI│ ← kept clear (captions/buttons)
-//                                 └──────────┘
+//  16:9 / 1:1                         9:16 (Shorts)
+//  ┌───────────────────────────┐      ┌──────────┐
+//  │k│ piano roll               │      │k│ roll    │
+//  │e│                     ┌──┐ │      │e│         │
+//  │y│                     │🧍│ │      │y│    ┌──┐ │
+//  │s│                     │  │ │      │s│    │🧍│ │
+//  └─────────────────────┴──┴─┘      ├──────────┤
+//   characters stand ON the roll,     │ Shorts UI│ ← kept clear
+//   in its bottom corner (no box)     └──────────┘
 //
-//  Duet: a stage on BOTH sides of the roll, one singer each.
-//  ┌──────┬─────────────┬──────┐
-//  │singer│k│ piano roll │singer│
-//  │  A   │e│            │  B   │
-//  └──────┴─────────────┴──────┘
+//  Duet: one singer in each bottom corner of the roll.
 
 import { PICTURE_MARGIN } from './characterStage';
 
 export type Rect = { x: number; y: number; w: number; h: number };
 
-/** Where the singers' stage goes: beside/below the roll, both sides (duet), or nowhere. */
+/** Where the singers stand: bottom-right corner, both corners (duet), or nowhere. */
 export type StageLayout = 'side' | 'duet' | 'off';
 
-/** Stage column width: fit the pictures, always slim, or always wide. */
-export type StageSize = 'fit' | 'slim' | 'wide';
+/** How tall the characters stand over the roll. */
+export type StageSize = 'small' | 'medium' | 'large';
+
+/** Character height as a share of the roll's height, per size. */
+const STAGE_HEIGHT: Record<StageSize, number> = { small: 0.42, medium: 0.6, large: 0.82 };
+
+/** Gap kept under the characters' feet, in u (see characterStage.ts). */
+export const STAGE_FOOT = 1;
 
 export type Layout = {
   u: number; // 1% of the short side — the unit all sizes are based on
   portrait: boolean;
   keys: Rect;
   roll: Rect;
-  /** One rect for 'side', two (left, right) for 'duet', none for 'off'. */
+  /** Where characters stand, ON the roll: one spot for 'side' (bottom right),
+   *  two for 'duet' (bottom left and right), none for 'off'. */
   stages: Rect[];
   playX: number;
 };
 
 /**
- * @param artAspect  total width ÷ height of the pictures standing on ONE stage
- *                   (0 = no pictures). The stage column widens to fit them at
- *                   full height, within limits, so wide art isn't shrunk tiny.
+ * @param artAspect  total width ÷ height of the pictures standing in ONE spot
+ *                   (0 = no pictures, just badges).
+ * @param size       how tall the characters stand, as a share of the roll
+ * @param artCount   how many characters share one spot
  */
 export function computeLayout(
   w: number,
   h: number,
   stageLayout: StageLayout,
   artAspect = 0,
-  size: StageSize = 'fit',
-  /** How many pictures share one stage (for their side margins). */
+  size: StageSize = 'medium',
   artCount = 1,
 ): Layout {
   const u = Math.min(w, h) / 100;
   const portrait = h > w * 1.2;
   const keysW = Math.round(u * 6);
 
-  // Column width (share of w) the art needs to stand at full height:
-  // art height ≈ stage height minus name tag and margins (~9u).
-  // Height a picture gets: stage minus name tag (5u) and the top margin;
-  // width adds the side margins of each picture plus the floor inset (4u).
-  const artH = (stageH: number) => stageH - u * (5 + PICTURE_MARGIN.top);
-  const sideRoom = u * (4 + 2 * PICTURE_MARGIN.side * Math.max(1, artCount));
-  const fitArt = (stageH: number, min: number, max: number) =>
-    size === 'slim'
-      ? min
-      : size === 'wide'
-        ? max
-        : artAspect > 0
-          ? Math.min(max, Math.max(min, (artAspect * artH(stageH) + sideRoom) / w))
-          : min;
+  // The roll always gets the whole frame (minus the Shorts UI zones in 9:16).
+  // Characters are not given a box of their own: they stand ON the roll,
+  // in its bottom corner(s), drawn on top of the notes.
+  const rollArea: Rect = portrait
+    ? { x: 0, y: h * 0.07, w, h: h * 0.77 }
+    : { x: 0, y: u * 4, w, h: h - u * 8 };
 
-  let rollArea: Rect;
   const stages: Rect[] = [];
-  if (stageLayout === 'duet') {
-    // Columns on both sides. In 9:16 they share the roll's height and stop
-    // above the Shorts UI zone, like everything else.
-    const top = portrait ? h * 0.07 : 0;
-    const bottom = portrait ? h * 0.84 : h;
-    const min = portrait ? 0.19 : w / h > 1.4 ? 0.14 : 0.16;
-    const sideW = Math.round(w * fitArt(bottom - top, min, portrait ? 0.3 : 0.26));
-    const pad = portrait ? 0 : u * 4;
-    rollArea = { x: sideW, y: top + pad, w: w - 2 * sideW, h: bottom - top - 2 * pad };
-    stages.push({ x: 0, y: top, w: sideW, h: bottom - top });
-    stages.push({ x: w - sideW, y: top, w: sideW, h: bottom - top });
-  } else if (portrait) {
-    const withStage = stageLayout === 'side';
-    const top = h * 0.07;
-    const rollBottom = withStage ? h * 0.67 : h * 0.84;
-    rollArea = { x: 0, y: top, w, h: rollBottom - top };
-    if (withStage) stages.push({ x: 0, y: rollBottom, w, h: h * 0.84 - rollBottom });
-  } else {
-    const min = w / h > 1.4 ? 0.17 : 0.22;
-    const stageW = stageLayout === 'side' ? Math.round(w * fitArt(h, min, 0.34)) : 0;
-    rollArea = { x: 0, y: u * 4, w: w - stageW, h: h - u * 8 };
-    if (stageW) stages.push({ x: w - stageW, y: 0, w: stageW, h });
+  if (stageLayout !== 'off') {
+    const spotH = rollArea.h * STAGE_HEIGHT[size];
+    // Width the pictures need at that height (+ their side margins); badges
+    // (no picture) get a fixed small width each.
+    const artH = spotH - u * (STAGE_FOOT + PICTURE_MARGIN.top);
+    const sideRoom = u * 2 * PICTURE_MARGIN.side * Math.max(1, artCount);
+    const want = artAspect > 0 ? artAspect * artH + sideRoom : u * 14 * Math.max(1, artCount);
+    const maxW = (stageLayout === 'duet' ? 0.3 : 0.45) * rollArea.w;
+    // Duet: the left singer must stay clear of the playhead and the fish.
+    const beforePlayhead = (rollArea.w - keysW) * (portrait ? 0.35 : 0.3) - u * 4;
+    const spotW = Math.min(maxW, want, stageLayout === 'duet' ? beforePlayhead : Infinity);
+    const y = rollArea.y + rollArea.h - spotH;
+    if (stageLayout === 'duet') stages.push({ x: rollArea.x + keysW, y, w: spotW, h: spotH });
+    stages.push({ x: rollArea.x + rollArea.w - spotW, y, w: spotW, h: spotH });
   }
-
   const keys = { x: rollArea.x, y: rollArea.y, w: keysW, h: rollArea.h };
   const roll = { x: rollArea.x + keysW, y: rollArea.y, w: rollArea.w - keysW, h: rollArea.h };
   const playX = roll.x + roll.w * (portrait ? 0.35 : 0.3);

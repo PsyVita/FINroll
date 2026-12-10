@@ -71,7 +71,7 @@ export function App() {
     setBeatPreset('custom');
   };
   const [danceWho, setDanceWho] = useState<DanceWho>('singers-more');
-  const [stageSize, setStageSize] = useState<StageSize>('fit');
+  const [stageSize, setStageSize] = useState<StageSize>('medium');
   const [characters, setCharacters] = useState<Map<string, CharacterImage>>(new Map());
   const [headImage, setHeadImage] = useState<CharacterImage | undefined>(undefined);
   // Detailed pitch lines per track id: tracked from a vocal stem, or pasted from SynthV.
@@ -426,22 +426,22 @@ export function App() {
                   setStageLayout((e.currentTarget as HTMLSelectElement).value as StageLayout)
                 }
               >
-                <option value="side">Beside the roll (below it in 9:16)</option>
-                <option value="duet">Duet: one singer on each side of the roll</option>
+                <option value="side">On the roll, bottom right</option>
+                <option value="duet">Duet: one singer in each bottom corner</option>
                 <option value="off">Off</option>
               </select>
               {stageLayout !== 'off' && (
                 <label class="field">
-                  Panel size
+                  Character size
                   <select
                     value={stageSize}
                     onChange={(e) =>
                       setStageSize((e.currentTarget as HTMLSelectElement).value as StageSize)
                     }
                   >
-                    <option value="fit">Fit the pictures</option>
-                    <option value="slim">Slim</option>
-                    <option value="wide">Wide</option>
+                    <option value="small">Small</option>
+                    <option value="medium">Medium</option>
+                    <option value="large">Large</option>
                   </select>
                 </label>
               )}

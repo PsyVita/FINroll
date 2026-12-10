@@ -60,7 +60,7 @@ export function drawClassicRoll(ctx: Ctx2D, scene: Scene, s: RenderSettings, t: 
     h,
     stageLayout,
     artAspect,
-    s.stageSize ?? 'fit',
+    s.stageSize ?? 'medium',
     stageLayout === 'duet' ? 1 : cast.length,
   );
   const { u, roll, keys, playX } = L;
@@ -292,7 +292,6 @@ export function drawClassicRoll(ctx: Ctx2D, scene: Scene, s: RenderSettings, t: 
     if (scene.headImage) drawHeadImage(ctx, scene.headImage, playX, yOf(v), u * 4.2, angle);
     else drawFish(ctx, playX, yOf(v), u * 2.4, angle, st.color, t);
   }
-  if (lyricStyle === 'caption') drawLyrics(ctx, scene, geom, lyricStyle, t);
   ctx.restore(); // end roll clip
 
   // --- Piano keys ----------------------------------------------------------------
@@ -331,27 +330,32 @@ export function drawClassicRoll(ctx: Ctx2D, scene: Scene, s: RenderSettings, t: 
     beat: s.beatParams,
   } as const;
   if (L.stages.length === 2) {
-    // Duet: the two main singers, one on each side, facing the roll.
+    // Duet: the two main singers, one in each bottom corner of the roll.
     const [a, b] = cast;
     if (a)
-      drawCharacterStage(ctx, scene, L.stages[0]!, u, t, [a], 'right', {
+      drawCharacterStage(ctx, scene, L.stages[0]!, u, t, [a], {
         dance,
         mirror: false,
         ...moves,
       });
     if (b)
-      drawCharacterStage(ctx, scene, L.stages[1]!, u, t, [b], 'left', {
+      drawCharacterStage(ctx, scene, L.stages[1]!, u, t, [b], {
         dance,
         mirror: true,
         ...moves,
       });
   } else if (L.stages[0]) {
-    const st = L.stages[0];
-    drawCharacterStage(ctx, scene, st, u, t, cast, st.x > 0 ? 'left' : null, {
-      dance,
-      mirror: false,
-      ...moves,
-    });
+    drawCharacterStage(ctx, scene, L.stages[0], u, t, cast, { dance, mirror: false, ...moves });
+  }
+
+  // The caption goes last, so a character standing on the roll never hides it.
+  if (lyricStyle === 'caption') {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(roll.x, roll.y, roll.w, roll.h);
+    ctx.clip();
+    drawLyrics(ctx, scene, geom, lyricStyle, t);
+    ctx.restore();
   }
 }
 
