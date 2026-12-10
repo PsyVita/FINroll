@@ -8,6 +8,7 @@
 import type { CameraMode } from './camera';
 import { drawClassicRoll, drawFish } from './classicRoll';
 import type { StageLayout } from './layout';
+import type { LyricStyle } from './lyrics';
 import { FONT, INK_NAVY, PAPER, RISO_INKS } from './riso';
 import type { Scene } from './scene';
 
@@ -16,7 +17,8 @@ export type RenderSettings = {
   height: number;
   /** Seconds of song visible across the roll. Default depends on orientation. */
   secondsVisible?: number;
-  showLyrics?: boolean;
+  /** How lyrics are shown: 'below' (default), 'inside', 'pop', 'caption' or 'off'. */
+  lyricStyle?: LyricStyle;
   /** Debug overlay: SynthV 2 pitch-tool handles as dots. */
   showPitchHandles?: boolean;
   /** 'hold' (default) stays still and moves between phrases; 'fixed' never moves. */

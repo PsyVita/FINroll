@@ -17,6 +17,7 @@ import { drawCharacterStage, pickCast } from './characterStage';
 import type { Ctx2D, RenderSettings } from './engine';
 import { FISH_EYE, FISH_GILL, fishPathData } from './fishShape';
 import { computeLayout } from './layout';
+import { captionBand, drawLyrics, type RollGeom } from './lyrics';
 import { FONT, halftone, INK_NAVY, PAPER, paperGrain } from './riso';
 import type { CharacterImage, Scene, SceneTrack } from './scene';
 
@@ -36,20 +37,25 @@ function firstVisible(st: SceneTrack, from: number): number {
   return lo;
 }
 
-/** Note bar height as a share of one pitch row: slim bars read as lines, not blobs. */
-const NOTE_HEIGHT = 0.62;
+/**
+ * Note bar height as a share of one pitch row: slim bars read as lines, not
+ * blobs. Taller when the lyrics are written inside the bars, so the text fits.
+ */
+const NOTE_HEIGHT = { slim: 0.62, withText: 0.88 };
 
 export function drawClassicRoll(ctx: Ctx2D, scene: Scene, s: RenderSettings, t: number) {
   const { width: w, height: h } = s;
   const L = computeLayout(w, h, s.stageLayout ?? 'side');
   const { u, roll, keys, playX } = L;
+  const lyricStyle = s.lyricStyle ?? 'below';
+  const noteHeight = lyricStyle === 'inside' ? NOTE_HEIGHT.withText : NOTE_HEIGHT.slim;
 
   // Zoom (how many px one second takes), chosen per song from two rules:
   //  - shape: a typical note should be a long bar, at least 4× as long as it is
   //    tall, so fast songs (short notes) get stretched out;
   //  - lyrics: a typical gap between words should leave ~10u for the word.
   // Whichever needs more stretch wins; then clamp to a sensible range.
-  const typicalNoteH = NOTE_HEIGHT * (roll.h / (scene.shotSpan + 1));
+  const typicalNoteH = noteHeight * (roll.h / (scene.shotSpan + 1));
   const pxShape = (4 * typicalNoteH) / scene.noteLen;
   const pxWords = (u * 10) / scene.wordGap;
   const autoSeconds = roll.w / Math.max(pxShape, pxWords);
@@ -64,7 +70,9 @@ export function drawClassicRoll(ctx: Ctx2D, scene: Scene, s: RenderSettings, t: 
     s.cameraMode === 'fixed'
       ? [scene.lo - 1.5, scene.hi + 1.5]
       : cameraRange(scene.shots, t, [scene.lo, scene.hi]);
-  const laneH = roll.h / (camHi - camLo + 1);
+  // With a caption line, notes live above its band so it never covers them.
+  const noteAreaH = lyricStyle === 'caption' ? roll.h - captionBand(u, L.portrait) : roll.h;
+  const laneH = noteAreaH / (camHi - camLo + 1);
   const yOf = (midi: number) => roll.y + (camHi - midi + 0.5) * laneH; // center of a pitch row
   const mLo = Math.floor(camLo - 1);
   const mHi = Math.ceil(camHi + 1);
@@ -121,7 +129,20 @@ export function drawClassicRoll(ctx: Ctx2D, scene: Scene, s: RenderSettings, t: 
   ctx.globalAlpha = 1;
 
   // --- Notes -----------------------------------------------------------------
-  const nh = laneH * NOTE_HEIGHT;
+  const nh = laneH * noteHeight;
+  const geom: RollGeom = {
+    u,
+    roll,
+    portrait: L.portrait,
+    playX,
+    laneH,
+    nh,
+    xOf,
+    yOf,
+    tLeft,
+    tRight,
+    firstVisible,
+  };
   const radius = Math.min(nh / 2, u * 0.7);
   const misreg = u * 0.22; // how far the navy layer is "off register"
   // Halftone dots must scroll WITH the notes, so shift the pattern by the scroll amount.
@@ -225,51 +246,9 @@ export function drawClassicRoll(ctx: Ctx2D, scene: Scene, s: RenderSettings, t: 
 
   ctx.globalCompositeOperation = 'source-over';
 
-  // --- Lyrics, set under the notes in navy ------------------------------------
-  if (s.showLyrics !== false) {
-    const fontPx = Math.max(12, Math.min(laneH * 0.95, u * (L.portrait ? 3.4 : 2.6)));
-    ctx.font = `800 ${fontPx}px ${FONT}`;
-    ctx.textBaseline = 'top';
-    ctx.textAlign = 'left';
-    for (const st of scene.tracks) {
-      const notes = st.track.notes;
-      // Every word is shown. Words sit on one of two rows under their note: if
-      // the first row is taken there, the word drops to the second row; only if
-      // both are taken is it nudged right just enough to clear.
-      const rowRight = [-Infinity, -Infinity];
-      for (let i = firstVisible(st, tLeft); i < notes.length; i++) {
-        const n = notes[i]!;
-        if (n.t0 > tRight) break;
-        if (n.lyricKind !== 'word' || n.t1 < tLeft) continue;
-        const tw = ctx.measureText(n.lyric).width;
-        const gap = fontPx * 0.3;
-        const want = xOf(n.t0);
-        let row = 0;
-        if (want < rowRight[0]! + gap)
-          row = want >= rowRight[1]! + gap ? 1 : rowRight[1]! < rowRight[0]! ? 1 : 0;
-        const x = Math.max(want, rowRight[row]! + gap);
-        rowRight[row] = x + tw;
-        const active = t >= n.t0 && t < n.t1;
-        const ty = yOf(n.midi) + nh / 2 + u * 0.35 + row * fontPx * 1.1;
-        // A paper patch behind the word keeps it readable when it sits over another note.
-        ctx.globalAlpha = 0.85;
-        ctx.fillStyle = PAPER;
-        ctx.beginPath();
-        ctx.roundRect(
-          x - fontPx * 0.15,
-          ty - fontPx * 0.05,
-          tw + fontPx * 0.3,
-          fontPx * 1.15,
-          fontPx * 0.2,
-        );
-        ctx.fill();
-        ctx.globalAlpha = n.t1 <= t ? 0.45 : active ? 1 : 0.8;
-        ctx.fillStyle = INK_NAVY;
-        ctx.fillText(n.lyric, x, ty);
-      }
-    }
-    ctx.globalAlpha = 1;
-  }
+  // --- Lyrics (style picked in the sidebar; see lyrics.ts) ---------------------
+  // (The caption line is drawn last, over the playhead and fish.)
+  if (lyricStyle !== 'caption') drawLyrics(ctx, scene, geom, lyricStyle, t);
 
   // --- Playhead: a navy rule with a small notch at the top ---------------------
   ctx.fillStyle = INK_NAVY;
@@ -296,6 +275,7 @@ export function drawClassicRoll(ctx: Ctx2D, scene: Scene, s: RenderSettings, t: 
     if (scene.headImage) drawHeadImage(ctx, scene.headImage, playX, yOf(v), u * 4.2, angle);
     else drawFish(ctx, playX, yOf(v), u * 2.4, angle, st.color, t);
   }
+  if (lyricStyle === 'caption') drawLyrics(ctx, scene, geom, lyricStyle, t);
   ctx.restore(); // end roll clip
 
   // --- Piano keys ----------------------------------------------------------------

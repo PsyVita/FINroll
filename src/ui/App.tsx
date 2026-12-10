@@ -5,6 +5,7 @@ import { loadSvp, SvpParseError, type LoadResult } from '../core/svp';
 import type { CameraMode } from '../render/camera';
 import { FONT } from '../render/riso';
 import type { StageLayout } from '../render/layout';
+import type { LyricStyle } from '../render/lyrics';
 import { buildScene, type CharacterImage } from '../render/scene';
 import logoMark from '../assets/logo-mark.svg';
 import { DebugView } from './DebugView';
@@ -47,7 +48,7 @@ export function App() {
   const [aspectId, setAspectId] = useState<AspectId>('16:9');
   const [visibleIds, setVisibleIds] = useState<Set<string>>(new Set());
   const [syncOffsetMs, setSyncOffsetMs] = useState(0);
-  const [showLyrics, setShowLyrics] = useState(true);
+  const [lyricStyle, setLyricStyle] = useState<LyricStyle>('below');
   const [showPitchHandles, setShowPitchHandles] = useState(false);
   const [cameraMode, setCameraMode] = useState<CameraMode>('hold');
   const [stageLayout, setStageLayout] = useState<StageLayout>('side');
@@ -201,6 +202,22 @@ export function App() {
     setHeadImage(file ? ((await readPicture(file)) ?? headImage) : undefined);
   }
 
+  /**
+   * Clicking the logo starts fresh by reloading the page. Files only live in
+   * this tab's memory, so ask first if anything would be lost.
+   */
+  function startOver() {
+    const hasWork = loaded !== null || audioName !== null;
+    if (
+      hasWork &&
+      !window.confirm(
+        'Start over? This closes your project, audio and pictures. Your files on disk are not changed.',
+      )
+    )
+      return;
+    window.location.reload();
+  }
+
   const toggleTrack = (id: string) =>
     setVisibleIds((prev) => {
       const next = new Set(prev);
@@ -212,10 +229,10 @@ export function App() {
   return (
     <div class="app">
       <header class="toolbar">
-        <strong class="brand">
+        <button class="brand" onClick={startOver} title="Start over">
           <img src={logoMark} alt="" />
           FINroll
-        </strong>
+        </button>
         <FileButton label="Open .svp…" accept=".svp" onFile={openFile} />
         <FileButton label="Open audio…" accept="audio/*,.wav,.mp3,.m4a,.flac" onFile={openFile} />
         <nav class="tabs">
@@ -250,7 +267,7 @@ export function App() {
               scene={scene}
               aspect={aspect}
               syncOffsetMs={syncOffsetMs}
-              settings={{ showLyrics, showPitchHandles, cameraMode, stageLayout }}
+              settings={{ lyricStyle, showPitchHandles, cameraMode, stageLayout }}
               onFrame={onFrame}
             />
             <Transport
@@ -422,16 +439,23 @@ export function App() {
             )}
 
             <section>
-              <h4>Show</h4>
+              <h4>Lyrics</h4>
+              <select
+                value={lyricStyle}
+                onChange={(e) =>
+                  setLyricStyle((e.currentTarget as HTMLSelectElement).value as LyricStyle)
+                }
+              >
+                <option value="below">Under the notes</option>
+                <option value="inside">Inside the notes (fills as sung)</option>
+                <option value="pop">Pop up as they're sung</option>
+                <option value="caption">Caption line at the bottom</option>
+                <option value="off">Off</option>
+              </select>
+            </section>
 
-              <label class="check">
-                <input
-                  type="checkbox"
-                  checked={showLyrics}
-                  onChange={() => setShowLyrics(!showLyrics)}
-                />{' '}
-                Lyrics
-              </label>
+            <section>
+              <h4>Show</h4>
               <label class="check">
                 <input
                   type="checkbox"
@@ -447,7 +471,7 @@ export function App() {
               <ExportPanel
                 scene={scene}
                 settings={{
-                  showLyrics,
+                  lyricStyle,
                   showPitchHandles,
                   cameraMode,
                   stageLayout,

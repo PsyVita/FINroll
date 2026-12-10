@@ -54,6 +54,20 @@ body {
 .brand img {
   height: 22px;
 }
+/* The logo is a button (click = start over) but should look like a logo. */
+button.brand {
+  background: none;
+  border: none;
+  padding: 2px 4px;
+  color: inherit;
+  cursor: pointer;
+}
+button.brand:hover img {
+  transform: rotate(-8deg);
+}
+button.brand img {
+  transition: transform 0.15s;
+}
 .stage {
   flex: 1;
   min-height: 0;
