@@ -15,6 +15,7 @@ import { beatBlicks, blicksToSeconds, secondsToBlicks } from '../core/timeline';
 import { cameraRange } from './camera';
 import { drawCharacterStage, pickCast } from './characterStage';
 import type { Ctx2D, RenderSettings } from './engine';
+import { FISH_EYE, FISH_GILL, fishPathData } from './fishShape';
 import { computeLayout } from './layout';
 import { FONT, halftone, INK_NAVY, PAPER, paperGrain } from './riso';
 import type { CharacterImage, Scene, SceneTrack } from './scene';
@@ -35,16 +36,25 @@ function firstVisible(st: SceneTrack, from: number): number {
   return lo;
 }
 
+/** Note bar height as a share of one pitch row: slim bars read as lines, not blobs. */
+const NOTE_HEIGHT = 0.62;
+
 export function drawClassicRoll(ctx: Ctx2D, scene: Scene, s: RenderSettings, t: number) {
   const { width: w, height: h } = s;
   const L = computeLayout(w, h, s.stageLayout ?? 'side');
   const { u, roll, keys, playX } = L;
 
-  // Zoom: give a typical word about 10u of width so lyrics fit and notes read
-  // as lines, not dots. Clamped so very slow or very fast songs stay sensible.
-  const autoSeconds = (roll.w / (u * 10)) * scene.wordGap;
+  // Zoom (how many px one second takes), chosen per song from two rules:
+  //  - shape: a typical note should be a long bar, at least 4× as long as it is
+  //    tall, so fast songs (short notes) get stretched out;
+  //  - lyrics: a typical gap between words should leave ~10u for the word.
+  // Whichever needs more stretch wins; then clamp to a sensible range.
+  const typicalNoteH = NOTE_HEIGHT * (roll.h / (scene.shotSpan + 1));
+  const pxShape = (4 * typicalNoteH) / scene.noteLen;
+  const pxWords = (u * 10) / scene.wordGap;
+  const autoSeconds = roll.w / Math.max(pxShape, pxWords);
   const secondsVisible =
-    s.secondsVisible ?? Math.max(L.portrait ? 1.8 : 2.5, Math.min(L.portrait ? 5 : 8, autoSeconds));
+    s.secondsVisible ?? Math.max(L.portrait ? 1.2 : 1.6, Math.min(L.portrait ? 5 : 8, autoSeconds));
   const pxPerSec = roll.w / secondsVisible;
   const xOf = (time: number) => playX + (time - t) * pxPerSec;
   const tLeft = t - (playX - roll.x) / pxPerSec;
@@ -111,7 +121,7 @@ export function drawClassicRoll(ctx: Ctx2D, scene: Scene, s: RenderSettings, t: 
   ctx.globalAlpha = 1;
 
   // --- Notes -----------------------------------------------------------------
-  const nh = laneH * 0.78;
+  const nh = laneH * NOTE_HEIGHT;
   const radius = Math.min(nh / 2, u * 0.7);
   const misreg = u * 0.22; // how far the navy layer is "off register"
   // Halftone dots must scroll WITH the notes, so shift the pattern by the scroll amount.
@@ -284,7 +294,7 @@ export function drawClassicRoll(ctx: Ctx2D, scene: Scene, s: RenderSettings, t: 
     const dy = Number.isNaN(before) || Number.isNaN(after) ? 0 : yOf(after) - yOf(before);
     const angle = 0.6 * Math.tanh(Math.atan2(dy, 0.18 * pxPerSec) / 0.6);
     if (scene.headImage) drawHeadImage(ctx, scene.headImage, playX, yOf(v), u * 4.2, angle);
-    else drawFish(ctx, playX, yOf(v), u * 2, angle, st.color, t);
+    else drawFish(ctx, playX, yOf(v), u * 2.4, angle, st.color, t);
   }
   ctx.restore(); // end roll clip
 
@@ -327,8 +337,12 @@ export function drawClassicRoll(ctx: Ctx2D, scene: Scene, s: RenderSettings, t: 
   }
 }
 
-/** A small round fish, nose pointing right (towards what is about to be sung). */
-function drawFish(
+/**
+ * The fish, nose pointing right (towards what is about to be sung). One
+ * continuous outline (see fishShape.ts), so the tail never overlaps the body.
+ * `size` is roughly half the fish's length.
+ */
+export function drawFish(
   ctx: Ctx2D,
   x: number,
   y: number,
@@ -337,65 +351,44 @@ function drawFish(
   ink: string,
   t: number,
 ) {
+  const k = (size * 2.3) / 100; // fish units → pixels
+  const wag = Math.sin(t * Math.PI * 2 * 2.2) * 0.22; // tail swing, 2.2 times a second
+  const outline = new Path2D(fishPathData(wag));
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(angle);
-  const wag = Math.sin(t * Math.PI * 2 * 2.2) * 0.35; // tail wag, 2.2 times a second
-  const line = Math.max(2, size * 0.14);
-
-  const tail = () => {
-    ctx.save();
-    ctx.translate(-size * 0.8, 0);
-    ctx.rotate(wag);
-    ctx.beginPath();
-    ctx.moveTo(size * 0.2, 0);
-    ctx.lineTo(-size * 0.75, -size * 0.6);
-    ctx.quadraticCurveTo(-size * 0.55, 0, -size * 0.75, size * 0.6);
-    ctx.closePath();
-    ctx.restore();
-  };
-  const body = (dx = 0, dy = 0) => {
-    ctx.beginPath();
-    ctx.ellipse(dx, dy, size, size * 0.68, 0, 0, Math.PI * 2);
-  };
-
-  // 1. A thick paper-coloured halo around the whole fish separates it from a
-  //    note of the same ink colour underneath (otherwise body and tail vanish).
+  ctx.scale(k, k);
+  ctx.translate(-14, 0); // put the middle of the body (not the nose) on the playhead
   ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  const line = Math.max(2 / k, 5.5);
+
+  // 1. Paper halo: separates the fish from a same-colour note underneath.
   ctx.strokeStyle = PAPER;
-  ctx.lineWidth = line * 3.2;
-  tail();
-  ctx.stroke();
-  body();
-  ctx.stroke();
-  // 2. Off-register navy shadow, then the ink fills.
+  ctx.lineWidth = line * 3.4;
+  ctx.stroke(outline);
+  // 2. Off-register navy layer, then the ink fill.
+  ctx.save();
+  ctx.translate(4, 4);
   ctx.fillStyle = INK_NAVY;
-  body(size * 0.16, size * 0.16);
-  ctx.fill();
+  ctx.fill(outline);
+  ctx.restore();
   ctx.fillStyle = ink;
-  tail();
-  ctx.fill();
-  body();
-  ctx.fill();
-  // 3. Navy line art on top: tail, body, gill and fin, so the shape reads on any colour.
+  ctx.fill(outline);
+  // 3. Navy line art: outline, gill, eye.
   ctx.strokeStyle = INK_NAVY;
   ctx.lineWidth = line;
-  tail();
-  ctx.stroke();
-  body();
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.arc(size * 0.05, 0, size * 0.42, -1.0, 1.0); // gill
-  ctx.stroke();
-  // Eye
+  ctx.stroke(outline);
+  ctx.lineWidth = line * 0.8;
+  ctx.stroke(new Path2D(FISH_GILL));
   ctx.fillStyle = PAPER;
   ctx.beginPath();
-  ctx.arc(size * 0.48, -size * 0.16, size * 0.24, 0, Math.PI * 2);
+  ctx.arc(FISH_EYE.x, FISH_EYE.y, FISH_EYE.r, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
   ctx.fillStyle = INK_NAVY;
   ctx.beginPath();
-  ctx.arc(size * 0.54, -size * 0.16, size * 0.11, 0, Math.PI * 2);
+  ctx.arc(FISH_EYE.x + 1.2, FISH_EYE.y, FISH_EYE.pupil, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 }

@@ -1,4 +1,4 @@
-# finroll — notes for Claude Code
+# FINroll — notes for Claude Code
 
 **Read `PLAN.md` first.** It is the source of truth for goals, architecture and milestones.
 

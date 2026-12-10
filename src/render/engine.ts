@@ -6,9 +6,9 @@
 // this folder) — anything time-dependent is computed from `t`.
 
 import type { CameraMode } from './camera';
-import { drawClassicRoll } from './classicRoll';
+import { drawClassicRoll, drawFish } from './classicRoll';
 import type { StageLayout } from './layout';
-import { FONT, INK_NAVY, PAPER } from './riso';
+import { FONT, INK_NAVY, PAPER, RISO_INKS } from './riso';
 import type { Scene } from './scene';
 
 export type RenderSettings = {
@@ -43,7 +43,8 @@ function drawEmpty(ctx: Ctx2D, { width: w, height: h }: RenderSettings) {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.font = `800 ${8 * u}px ${FONT}`;
-  ctx.fillText('finroll', w / 2, h / 2 - 4 * u);
+  drawFish(ctx, w / 2, h / 2 - 15 * u, 6 * u, 0, RISO_INKS[0]!, 0);
+  ctx.fillText('FINroll', w / 2, h / 2 - 4 * u);
   ctx.font = `500 ${3 * u}px ${FONT}`;
   ctx.globalAlpha = 0.6;
   ctx.fillText('Open a .svp to begin', w / 2, h / 2 + 4 * u);

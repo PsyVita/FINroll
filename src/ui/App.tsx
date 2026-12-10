@@ -6,6 +6,7 @@ import type { CameraMode } from '../render/camera';
 import { FONT } from '../render/riso';
 import type { StageLayout } from '../render/layout';
 import { buildScene, type CharacterImage } from '../render/scene';
+import logoMark from '../assets/logo-mark.svg';
 import { DebugView } from './DebugView';
 import { ExportPanel } from './ExportPanel';
 import { Player } from './player';
@@ -92,8 +93,8 @@ export function App() {
           ...new Set(result.song.tracks.flatMap((t) => t.notes.map((n) => n.lyric)).join('')),
         ].join('');
         await Promise.all([
-          document.fonts.load(`500 16px ${FONT}`, chars + 'finroll'),
-          document.fonts.load(`800 16px ${FONT}`, chars + 'finroll'),
+          document.fonts.load(`500 16px ${FONT}`, chars + 'FINroll'),
+          document.fonts.load(`800 16px ${FONT}`, chars + 'FINroll'),
         ]).catch(() => undefined);
         setLoaded({ fileName: file.name, result });
         setCharacters(new Map());
@@ -211,7 +212,10 @@ export function App() {
   return (
     <div class="app">
       <header class="toolbar">
-        <strong class="brand">finroll</strong>
+        <strong class="brand">
+          <img src={logoMark} alt="" />
+          FINroll
+        </strong>
         <FileButton label="Open .svp…" accept=".svp" onFile={openFile} />
         <FileButton label="Open audio…" accept="audio/*,.wav,.mp3,.m4a,.flac" onFile={openFile} />
         <nav class="tabs">

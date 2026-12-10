@@ -43,8 +43,16 @@ body {
   border-bottom: 1px solid var(--border);
 }
 .brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-size: 18px;
+  font-family: 'M PLUS Rounded 1c', system-ui, sans-serif;
+  font-weight: 800;
   margin-right: 8px;
+}
+.brand img {
+  height: 22px;
 }
 .stage {
   flex: 1;

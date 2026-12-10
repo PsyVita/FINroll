@@ -1,9 +1,11 @@
-# finroll
+<img src="src/assets/logo-mark.svg" alt="" width="96">
+
+# FINroll
 
 Turn a **Synthesizer V** project (`.svp`) plus its rendered audio into a synced, stylized
 piano-roll animation — notes, pitch curves, lyrics — for YouTube Shorts and regular videos.
 
-> **Status: early development.** finroll can open a `.svp` file plus your audio and play a
+> **Status: early development.** FINroll can open a `.svp` file plus your audio and play a
 > synced piano-roll preview. More visual styles and MP4 export are on the way — see the
 > roadmap below.
 
@@ -11,7 +13,7 @@ piano-roll animation — notes, pitch curves, lyrics — for YouTube Shorts and 
 
 ## Privacy
 
-finroll runs entirely in your browser. Your project and audio files are read locally and are
+FINroll runs entirely in your browser. Your project and audio files are read locally and are
 **never uploaded** anywhere.
 
 ## Using it
@@ -65,7 +67,7 @@ Every push to `main` is built and deployed to GitHub Pages by
 
 ## No generative AI in the product
 
-finroll has no AI image, video, voice or music generation, and ships no AI-generated assets.
+FINroll has no AI image, video, voice or music generation, and ships no AI-generated assets.
 Visuals are drawn procedurally; fonts and textures are properly licensed and listed in
 [ASSETS.md](ASSETS.md). Pitch tracking uses classical signal processing (YIN), not neural
 networks.
@@ -75,5 +77,5 @@ reviewed by the maintainer.
 
 ## License
 
-[MIT](LICENSE). Synthesizer V is a trademark of Dreamtonics; finroll is an independent
+[MIT](LICENSE). Synthesizer V is a trademark of Dreamtonics; FINroll is an independent
 project and is not affiliated with or endorsed by Dreamtonics.

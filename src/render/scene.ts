@@ -36,9 +36,19 @@ export type Scene = {
    * is based on it, so busy songs get stretched out and slow songs aren't sparse.
    */
   wordGap: number;
+  /** Typical (median) note length in seconds — short in fast songs, long in slow ones. */
+  noteLen: number;
+  /** Typical (median) number of semitones the hold camera shows. */
+  shotSpan: number;
   /** User picture that replaces the fish at the playhead. */
   headImage?: CharacterImage;
 };
+
+function median(xs: number[], fallback: number): number {
+  if (xs.length === 0) return fallback;
+  const sorted = [...xs].sort((a, b) => a - b);
+  return sorted[sorted.length >> 1]!;
+}
 
 /** Median gap between consecutive word onsets, ignoring rests between phrases. */
 function medianWordGap(tracks: SceneTrack[]): number {
@@ -94,13 +104,23 @@ export function buildScene(
     }
   if (!Number.isFinite(lo)) [lo, hi] = [57, 76];
 
+  const shots = planShots(tracks.flatMap((st) => st.track.notes));
   return {
     song,
     tracks,
     lo,
     hi,
-    shots: planShots(tracks.flatMap((st) => st.track.notes)),
+    shots,
     wordGap: medianWordGap(tracks),
+    // Ignore tiny fragments (< 30 ms) that SynthV users add for consonants.
+    noteLen: median(
+      tracks.flatMap((st) => st.track.notes.map((n) => n.t1 - n.t0)).filter((d) => d > 0.03),
+      0.4,
+    ),
+    shotSpan: median(
+      shots.map((sh) => sh.hi - sh.lo),
+      14,
+    ),
     headImage,
   };
 }

@@ -1,4 +1,4 @@
-# finroll — SynthV project → animated video
+# FINroll — SynthV project → animated video
 
 > Working title (fin + piano roll). Rename freely.
 > A tool that takes a Synthesizer V project (`.svp`) plus the rendered audio and produces a synced, stylized animation — piano roll, pitch curves, lyrics, effects — for YouTube Shorts and regular videos.
@@ -284,3 +284,5 @@ Later: WebGL backend, desktop packaging (Tauri), batch CLI, OpenUtau `.ustx` / M
   - **Fish**: interpolated pitch + slope over ±90 ms (no stepping/shaking); paper halo + navy line art so it reads on a same-colour note. Optional user picture replaces it.
   - **Smooth clock**: `Player.time` uses `getOutputTimestamp()` extrapolated with `performance.now()` and a 10% slew, because `AudioContext.currentTime` advances in uneven ~10–20 ms chunks.
   - **Stage**: characters dance to the beat (from the tempo map: bounce landing on each beat, sway every two beats, squash on landing); singers singing dance fully. Stage layouts: `side`, `duet` (one singer each side of the roll), `off`. Cast = the singers with the most notes (max 4) so main voices are never left out.
+- **Name + logo:** the product is called **FINroll** (repo, npm package and site URL stay `finroll`). Logo = the fish redrawn as one continuous outline (`render/fishShape.ts`), in riso layers (pink off-register, blue ink, navy line art); `scripts/make-logo.ts` generates `src/assets/logo-mark.svg` and `public/favicon.svg` from the same path the renderer uses.
+- **Note shape:** zoom also guarantees a typical note is ≥ 4× longer than tall (median note length vs typical lane height from the planned shots); the stricter of that and the word-spacing rule wins. Note bars are 62% of a pitch row (was 78%).
