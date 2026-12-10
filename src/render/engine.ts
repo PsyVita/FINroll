@@ -7,6 +7,7 @@
 
 import type { CameraMode } from './camera';
 import { drawClassicRoll, drawFish } from './classicRoll';
+import type { DanceWho } from './characterStage';
 import type { DanceStyle } from './dance';
 import type { StageLayout } from './layout';
 import type { LyricStyle } from './lyrics';
@@ -28,6 +29,9 @@ export type RenderSettings = {
   stageLayout?: StageLayout;
   /** How the stage characters dance: 'auto' picks moves from the tempo. */
   danceStyle?: DanceStyle;
+  /** Size of the dance moves (1 = normal). */
+  danceAmount?: number;
+  danceWho?: DanceWho;
 };
 
 // Accept both on-screen and offscreen contexts: the exporter (M4) and the

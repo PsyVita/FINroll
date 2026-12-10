@@ -12,8 +12,12 @@
 // The move changes every 4 bars (picked by a fixed hash of the bar number, so
 // the same song always dances the same way, in the preview and the export),
 // and the first beat of each new move blends from the old one — no jumps.
+//
+// The user can also pick ONE move (e.g. "bounce") to repeat the whole song.
 
-export type DanceStyle = 'auto' | 'chill' | 'groove' | 'hype' | 'still';
+/** A mix of moves ('auto' picks one from the tempo), a single move, or 'still'. */
+export type DanceStyle = DanceMix | MoveName | 'still';
+export type DanceMix = 'auto' | 'chill' | 'groove' | 'hype';
 
 /** Offsets are in layout units (u); angles in radians; scales around the feet. */
 export type Pose = { dx: number; dy: number; rot: number; sx: number; sy: number };
@@ -111,18 +115,70 @@ const MOVES = {
     const p = frac(b / 4);
     return { dx: 0, dy: -1.4 * Math.sin(Math.PI * p), rot: 2 * Math.PI * smooth(p), sx: 1, sy: 1 };
   },
+  /** Pulse: grows a little on every beat, like a speaker cone. */
+  pulse: (b) => {
+    const k = (1 - frac(b)) ** 3;
+    return { dx: 0, dy: 0, rot: 0, sx: 1 + 0.09 * k, sy: 1 + 0.09 * k };
+  },
+  /** Nod: a quick forward tilt on every beat. */
+  nod: (b) => {
+    const k = Math.sin(Math.PI * frac(b)) ** 2;
+    return { dx: 0.25 * k, dy: 0.3 * k, rot: 0.12 * k, sx: 1, sy: 1 };
+  },
+  /** Rock: lean left on one beat, right on the next, snapping onto the beat. */
+  rock: (b) => {
+    const s = Math.sin(Math.PI * b);
+    const snap = Math.sign(s) * Math.abs(s) ** 0.5;
+    return { dx: 0.3 * snap, dy: 0, rot: 0.14 * snap, sx: 1, sy: 1 };
+  },
+  /** Hop side to side: a little hop that lands left, then right. */
+  hopside: (b) => {
+    const f = frac(b);
+    const land = (1 - f) ** 4;
+    return {
+      dx: -1.5 * Math.cos(Math.PI * b),
+      dy: -1.4 * Math.sin(Math.PI * f),
+      rot: 0.05 * Math.cos(Math.PI * b),
+      sx: 1 + 0.06 * land,
+      sy: 1 - 0.08 * land,
+    };
+  },
+  /** Shake: fast shiver that bursts on the beat and settles. */
+  shake: (b) => {
+    const k = (1 - frac(b)) ** 2;
+    return {
+      dx: 0.45 * k * Math.sin(8 * Math.PI * b),
+      dy: 0,
+      rot: 0.05 * k * Math.sin(8 * Math.PI * b + 1),
+      sx: 1,
+      sy: 1,
+    };
+  },
+  /** Float: drift up and down slowly over two bars, barely touching the beat. */
+  float: (b) => ({
+    dx: 0.4 * Math.sin((Math.PI * b) / 4),
+    dy: -1 - Math.sin((Math.PI * b) / 4) * 0.8,
+    rot: 0.04 * Math.sin((Math.PI * b) / 8),
+    sx: 1,
+    sy: 1,
+  }),
 } satisfies Record<string, Move>;
 
-type MoveName = keyof typeof MOVES;
+export type MoveName = keyof typeof MOVES;
 
-const POOLS: Record<Exclude<DanceStyle, 'auto' | 'still'>, { moves: MoveName[]; spin: boolean }> = {
+/** Every single move, in the order the picker shows them. */
+export const MOVE_NAMES = Object.keys(MOVES) as MoveName[];
+
+export const isMove = (s: string): s is MoveName => s in MOVES;
+
+const POOLS: Record<Exclude<DanceMix, 'auto'>, { moves: MoveName[]; spin: boolean }> = {
   chill: { moves: ['sway', 'breathe', 'step', 'sway'], spin: false },
   groove: { moves: ['bob', 'sway', 'step', 'twist'], spin: true },
   hype: { moves: ['bounce', 'jump', 'step', 'wiggle'], spin: true },
 };
 
 /** Auto mode: the style for a tempo. */
-export function styleForTempo(bpm: number): Exclude<DanceStyle, 'auto' | 'still'> {
+export function styleForTempo(bpm: number): Exclude<DanceMix, 'auto'> {
   if (bpm < 90) return 'chill';
   if (bpm < 130) return 'groove';
   return 'hype';
@@ -179,6 +235,12 @@ export function dancePose(
   mirror = false,
 ): Pose {
   if (style === 'still' || amp <= 0) return REST;
+  if (isMove(style)) {
+    // One move, all song long.
+    let pose = scalePose(MOVES[style](beats), amp, style === 'spin');
+    if (mirror) pose = { ...pose, dx: -pose.dx, rot: -pose.rot };
+    return pose;
+  }
   // Very fast songs dance at half-time.
   const halfTime = style === 'auto' && bpm > 175;
   const b = halfTime ? beats / 2 : beats;

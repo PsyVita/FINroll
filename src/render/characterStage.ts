@@ -56,7 +56,13 @@ export type StageOptions = {
   dance: DanceStyle;
   /** Flip the dance left/right (the right-hand singer in a duet mirrors the left). */
   mirror: boolean;
+  /** Size of the moves: 1 = normal, 0.5 = small, 1.6 = big. */
+  amount: number;
+  /** Who dances: everyone (singers bigger), only whoever is singing, or all equally. */
+  who: DanceWho;
 };
+
+export type DanceWho = 'singers-more' | 'singers-only' | 'everyone';
 
 /**
  * How much a singer is singing at time t, 0…1, ramping over 0.3 s instead of
@@ -106,7 +112,9 @@ export function drawCharacterStage(
     const sing = singingAmount(st, t);
     // Singers dance fully; the others keep a small groove. Neighbours mirror
     // each other, which reads as choreography rather than copies.
-    const amp = 0.35 + 0.65 * sing;
+    const base =
+      opts.who === 'everyone' ? 1 : opts.who === 'singers-only' ? sing : 0.35 + 0.65 * sing;
+    const amp = base * opts.amount;
     const mirror = opts.mirror !== (i % 2 === 1);
     const pose = dancePose(opts.dance, beats, beatsPerBar, bpm, amp, mirror);
 
@@ -120,7 +128,7 @@ export function drawCharacterStage(
       const img = st.character;
       // As tall as the stage allows. Wide pictures may use a bit more than
       // their slot (up to 1.5×) rather than shrinking to a sliver.
-      const maxW = Math.min(r.w - u * 2, slotW * 1.5);
+      const maxW = Math.min(r.w - u * 2, slotW * 1.05); // no overlapping neighbours
       const scale = Math.min(maxW / img.width, (slotH * 0.96) / img.height);
       const dw = img.width * scale;
       const dh = img.height * scale;

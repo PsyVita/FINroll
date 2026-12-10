@@ -3,7 +3,8 @@
 //   below    — words set under their notes (two rows when crowded)
 //   inside   — each word inside its note bar; as the playhead passes, the text
 //              turns paper-white on the solid ink, like a karaoke wipe
-//   pop      — words stay hidden until sung, then pop up above their note
+//   pop…     — words stay hidden until sung, then appear above their note:
+//              pop · bubble · stamp · type(writer) · wave · float (away)
 //   caption  — one subtitle line for the current phrase at the bottom of the
 //              roll; each word fills with ink as it's sung
 //
@@ -15,7 +16,7 @@ import type { Rect } from './layout';
 import { FONT, INK_NAVY, PAPER } from './riso';
 import type { Scene, SceneTrack } from './scene';
 
-export type LyricStyle = 'below' | 'inside' | 'pop' | 'caption' | 'off';
+export type LyricStyle = 'below' | 'inside' | PopLook | 'caption' | 'off';
 
 /** The roll's geometry for this frame, computed once by classicRoll. */
 export type RollGeom = {
@@ -60,8 +61,8 @@ export function drawLyrics(ctx: Ctx2D, scene: Scene, g: RollGeom, style: LyricSt
   ctx.textAlign = 'left';
   if (style === 'below') drawBelow(ctx, scene, g, t);
   else if (style === 'inside') drawInside(ctx, scene, g);
-  else if (style === 'pop') drawPop(ctx, scene, g, t);
-  else drawCaption(ctx, scene, g, t);
+  else if (style === 'caption') drawCaption(ctx, scene, g, t);
+  else drawPop(ctx, scene, g, t, style);
   ctx.globalAlpha = 1;
 }
 
@@ -90,11 +91,10 @@ function drawBelow(ctx: Ctx2D, scene: Scene, g: RollGeom, t: number) {
         row = want >= rowRight[1]! + gap ? 1 : rowRight[1]! < rowRight[0]! ? 1 : 0;
       const x = Math.max(want, rowRight[row]! + gap);
       rowRight[row] = x + tw;
-      const active = t >= n.t0 && t < n.t1;
       const ty = yOf(n.midi) + nh / 2 + u * 0.35 + row * fontPx * 1.1;
       // A paper patch behind the word keeps it readable when it sits over another note.
       paperPatch(ctx, x, ty, tw, fontPx);
-      ctx.globalAlpha = n.t1 <= t ? 0.45 : active ? 1 : 0.8;
+      ctx.globalAlpha = n.t1 <= t ? 0.7 : 1;
       ctx.fillStyle = INK_NAVY;
       ctx.fillText(n.lyric, x, ty);
     }
@@ -167,7 +167,7 @@ function drawInside(ctx: Ctx2D, scene: Scene, g: RollGeom) {
       ctx.clip();
       ctx.lineJoin = 'round';
       ctx.strokeStyle = PAPER;
-      ctx.lineWidth = Math.max(2, fontPx * 0.22);
+      ctx.lineWidth = Math.max(1.5, fontPx * 0.14);
       ctx.strokeText(n.lyric, tx, cy);
       ctx.fillStyle = INK_NAVY;
       ctx.fillText(n.lyric, tx, cy);
@@ -194,50 +194,188 @@ function drawInside(ctx: Ctx2D, scene: Scene, g: RollGeom) {
   }
 }
 
-// --- pop ----------------------------------------------------------------------
+// --- pop (several looks) ------------------------------------------------------
+//
+// Words stay hidden until they're sung, then appear above their note. Text is
+// always solid ink (no faded copies or offset shadows — those read as blur);
+// the singer's colour goes on a highlight/border instead, so even pale
+// colours like yellow stay readable.
+
+export type PopLook = 'pop' | 'bubble' | 'stamp' | 'type' | 'wave' | 'float';
 
 /** Ease with a little overshoot, for the pop-in. */
 function easeOutBack(x: number): number {
   const c = 1.9;
   return 1 + (c + 1) * (x - 1) ** 3 + c * (x - 1) ** 2;
 }
+const easeOut = (x: number) => 1 - (1 - x) ** 3;
 
-function drawPop(ctx: Ctx2D, scene: Scene, g: RollGeom, t: number) {
+/** Path for a rounded rectangle (no roundRect: older Safari lacks it). */
+function roundRect(ctx: Ctx2D, x: number, y: number, w: number, h: number, r: number) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+/** Float: how long a word stays before it has drifted away. */
+const FLOAT_LIFE = 1.6;
+
+function drawPop(ctx: Ctx2D, scene: Scene, g: RollGeom, t: number, look: PopLook) {
   const { u, nh, xOf, yOf, tLeft } = g;
   const fontPx = u * (g.portrait ? 3.8 : 3);
-  const POP = 0.22; // s to pop in
+  const POP = look === 'stamp' ? 0.16 : 0.22; // s to appear
   ctx.font = `800 ${fontPx}px ${FONT}`;
   ctx.textBaseline = 'alphabetic';
+  const padX = fontPx * 0.3;
+  const boxed = look === 'bubble' || look === 'stamp';
   for (const st of scene.tracks) {
     const notes = st.track.notes;
     let lastRight = -Infinity;
     for (let i = g.firstVisible(st, tLeft); i < notes.length; i++) {
       const n = notes[i]!;
       if (n.t0 > t) break; // not sung yet: hidden
-      if (n.lyricKind !== 'word' || wordEnd(notes, i) < tLeft) continue;
+      const end = wordEnd(notes, i);
+      if (n.lyricKind !== 'word' || end < tLeft) continue;
+      if (look === 'float' && t > end + FLOAT_LIFE) continue;
       const tw = ctx.measureText(n.lyric).width;
-      const x = Math.max(xOf(n.t0), lastRight + fontPx * 0.25);
+      const gap = boxed ? padX * 2.4 : fontPx * 0.25;
+      const x = Math.max(xOf(n.t0) + (boxed ? padX : 0), lastRight + gap);
       lastRight = x + tw;
       const p = Math.min(1, (t - n.t0) / POP);
-      const scale = 0.3 + 0.7 * easeOutBack(p);
-      const rise = (1 - p) * u * 1.5;
+      const singing = t < end;
       // Sit above the note with room for the fish (about 2u tall) to pass under.
-      const baseY = yOf(n.midi) - nh / 2 - u * 2.4 + rise;
-      const singing = t < wordEnd(notes, i);
+      let baseY = yOf(n.midi) - nh / 2 - u * (boxed ? 3 : 2.4);
+
       ctx.save();
-      // Scale around the bottom-left of the word, so it grows up out of its note.
-      ctx.translate(x, baseY);
-      ctx.scale(scale, scale);
-      ctx.globalAlpha = Math.min(1, p * 2) * (singing ? 1 : 0.6);
-      if (singing) {
-        ctx.fillStyle = INK_NAVY; // off-register shadow on the word being sung
-        ctx.fillText(n.lyric, u * 0.25, u * 0.25);
+      if (look === 'pop') {
+        const scale = 0.3 + 0.7 * easeOutBack(p);
+        ctx.translate(x, baseY + (1 - p) * u * 1.5);
+        ctx.scale(scale, scale);
+        ctx.globalAlpha = Math.min(1, p * 2);
+        if (singing) {
+          // Marker highlight in the singer's colour, behind the word.
+          // A light tint of the singer's colour, so the ink text stays readable.
+          ctx.save();
+          ctx.globalAlpha *= 0.4;
+          ctx.fillStyle = st.color;
+          ctx.fillRect(-fontPx * 0.15, -fontPx * 0.8, tw + fontPx * 0.3, fontPx * 1.0);
+          ctx.restore();
+        }
+        ctx.fillStyle = INK_NAVY;
+        ctx.fillText(n.lyric, 0, 0);
+      } else if (look === 'bubble') {
+        // A paper speech bubble with the singer's colour as its border.
+        const scale = 0.5 + 0.5 * easeOutBack(p);
+        const bw = tw + padX * 2;
+        const bh = fontPx * 1.25;
+        ctx.translate(x + tw / 2, baseY + fontPx * 0.3);
+        ctx.scale(scale, scale);
+        ctx.globalAlpha = Math.min(1, p * 2);
+        roundRect(ctx, -bw / 2, -bh, bw, bh, bh * 0.45);
+        ctx.moveTo(-bw / 2 + bh * 0.4, 0);
+        ctx.lineTo(-bw / 2 + bh * 0.3, bh * 0.35); // little tail pointing at the note
+        ctx.lineTo(-bw / 2 + bh * 0.85, 0);
+        ctx.fillStyle = singing ? st.color : PAPER;
+        ctx.fill();
+        ctx.lineWidth = Math.max(1.5, u * 0.22);
+        ctx.strokeStyle = singing ? INK_NAVY : st.color;
+        ctx.stroke();
+        ctx.fillStyle = singing ? textOn(st.color) : INK_NAVY;
+        ctx.fillText(n.lyric, -tw / 2, -bh * 0.3);
+      } else if (look === 'stamp') {
+        // Slams down from big to normal size with a slight tilt, like a rubber stamp.
+        const k = easeOut(p);
+        const scale = 2.2 - 1.2 * k;
+        const tilt = ((hashWord(i) % 7) - 3) * 0.025;
+        ctx.translate(x + tw / 2, baseY);
+        ctx.rotate(tilt);
+        ctx.scale(scale, scale);
+        ctx.globalAlpha = Math.min(1, p * 3);
+        const bw = tw + padX * 2;
+        const bh = fontPx * 1.2;
+        ctx.fillStyle = st.color;
+        ctx.fillRect(-bw / 2, -bh * 0.82, bw, bh);
+        ctx.lineWidth = Math.max(1.5, u * 0.22);
+        ctx.strokeStyle = INK_NAVY;
+        ctx.strokeRect(-bw / 2, -bh * 0.82, bw, bh);
+        ctx.fillStyle = textOn(st.color);
+        if (!singing) {
+          // Finished stamps: ink block, paper text — still crisp, but calmer.
+          ctx.fillStyle = INK_NAVY;
+          ctx.fillRect(-bw / 2, -bh * 0.82, bw, bh);
+          ctx.fillStyle = PAPER;
+        }
+        ctx.fillText(n.lyric, -tw / 2, 0);
+      } else if (look === 'type' || look === 'wave') {
+        // Letters appear one by one across the word's length.
+        const chars = [...n.lyric];
+        const dur = Math.max(0.08, Math.min(end - n.t0, 0.6));
+        const shown = ((t - n.t0) / dur) * chars.length;
+        let cx = x;
+        for (let c = 0; c < chars.length; c++) {
+          const ch = chars[c]!;
+          const w = ctx.measureText(ch).width;
+          const q = Math.max(0, Math.min(1, shown - c)); // this letter's progress
+          if (q > 0) {
+            let dy = 0;
+            if (look === 'wave') dy = -Math.sin(Math.PI * q) * u * 1.4;
+            ctx.globalAlpha = look === 'type' ? 1 : Math.min(1, q * 3);
+            ctx.fillStyle = singing && q < 1 ? st.color : INK_NAVY;
+            if (singing && q < 1 && look === 'type') ctx.fillStyle = INK_NAVY;
+            ctx.fillText(ch, cx, baseY + dy);
+          }
+          cx += w;
+        }
+        // Typewriter caret while the word is being typed.
+        if (look === 'type' && singing && shown < chars.length + 1) {
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = st.color;
+          ctx.fillRect(cx + u * 0.15, baseY - fontPx * 0.8, u * 0.35, fontPx * 0.95);
+        }
+      } else {
+        // float: pops in, then drifts up and away after it's sung.
+        const after = Math.max(0, t - end) / FLOAT_LIFE;
+        baseY -= easeOut(after) * u * 6;
+        const scale = (0.6 + 0.4 * easeOutBack(p)) * (1 + 0.15 * after);
+        ctx.translate(x, baseY);
+        ctx.scale(scale, scale);
+        ctx.globalAlpha = Math.min(1, p * 2) * (1 - after);
+        if (singing) {
+          // A light tint of the singer's colour, so the ink text stays readable.
+          ctx.save();
+          ctx.globalAlpha *= 0.4;
+          ctx.fillStyle = st.color;
+          ctx.fillRect(-fontPx * 0.15, -fontPx * 0.8, tw + fontPx * 0.3, fontPx * 1.0);
+          ctx.restore();
+        }
+        ctx.fillStyle = INK_NAVY;
+        ctx.fillText(n.lyric, 0, 0);
       }
-      ctx.fillStyle = singing ? st.color : INK_NAVY;
-      ctx.fillText(n.lyric, 0, 0);
       ctx.restore();
     }
   }
+}
+
+/** Navy text on light colours, paper-white text on dark ones. */
+function textOn(hex: string): string {
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(hex);
+  if (!m) return INK_NAVY;
+  const [r, g, b] = [m[1]!, m[2]!, m[3]!].map((h) => parseInt(h, 16) / 255) as [
+    number,
+    number,
+    number,
+  ];
+  const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return lum > 0.55 ? INK_NAVY : PAPER;
+}
+
+/** Tiny fixed hash so each stamp has its own (repeatable) tilt. */
+function hashWord(i: number): number {
+  return Math.imul(i + 17, 2654435761) >>> 0;
 }
 
 // --- caption ------------------------------------------------------------------
@@ -367,7 +505,7 @@ function drawCaption(ctx: Ctx2D, scene: Scene, g: RollGeom, t: number) {
     const tw = ctx.measureText(wd.text).width;
     const p = Math.max(0, Math.min(1, (t - wd.t0) / Math.max(0.05, wd.t1 - wd.t0)));
     ctx.fillStyle = INK_NAVY;
-    ctx.globalAlpha = 0.55;
+    ctx.globalAlpha = 0.75;
     ctx.fillText(wd.text, x, ty);
     if (p > 0) {
       ctx.save();

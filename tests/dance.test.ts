@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dancePose, styleForTempo, type Pose } from '../src/render/dance';
+import { dancePose, MOVE_NAMES, styleForTempo, type Pose } from '../src/render/dance';
 
 // Distance between two poses, treating angles modulo a full turn.
 function jump(a: Pose, b: Pose): number {
@@ -51,5 +51,19 @@ describe('dance', () => {
     const b = dancePose('chill', 10.3, 4, 80, 1, true);
     expect(b.dx).toBeCloseTo(-a.dx);
     expect(b.rot).toBeCloseTo(-a.rot);
+  });
+
+  it('every single move is smooth and different from standing still', () => {
+    for (const m of MOVE_NAMES) {
+      let prev = dancePose(m, 0, 4, 120, 1.5);
+      let moved = 0;
+      for (let i = 1; i <= 16 * 200; i++) {
+        const p = dancePose(m, i / 200, 4, 120, 1.5);
+        expect(jump(prev, p), m).toBeLessThan(0.15);
+        moved = Math.max(moved, jump(p, { dx: 0, dy: 0, rot: 0, sx: 1, sy: 1 }));
+        prev = p;
+      }
+      expect(moved, m).toBeGreaterThan(0.05);
+    }
   });
 });

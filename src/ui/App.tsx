@@ -6,6 +6,7 @@ import { isSidecar, sidecarCurves } from '../core/pitch/sidecar';
 import { loadSvp, SvpParseError, type LoadResult } from '../core/svp';
 import type { CameraMode } from '../render/camera';
 import { FONT } from '../render/riso';
+import type { DanceWho } from '../render/characterStage';
 import type { DanceStyle } from '../render/dance';
 import type { StageLayout } from '../render/layout';
 import type { LyricStyle } from '../render/lyrics';
@@ -61,6 +62,8 @@ export function App() {
   const [cameraMode, setCameraMode] = useState<CameraMode>('hold');
   const [stageLayout, setStageLayout] = useState<StageLayout>('side');
   const [danceStyle, setDanceStyle] = useState<DanceStyle>('auto');
+  const [danceAmount, setDanceAmount] = useState(1);
+  const [danceWho, setDanceWho] = useState<DanceWho>('singers-more');
   const [characters, setCharacters] = useState<Map<string, CharacterImage>>(new Map());
   const [headImage, setHeadImage] = useState<CharacterImage | undefined>(undefined);
   // Detailed pitch lines per track id: tracked from a vocal stem, or pasted from SynthV.
@@ -344,7 +347,15 @@ export function App() {
               scene={scene}
               aspect={aspect}
               syncOffsetMs={syncOffsetMs}
-              settings={{ lyricStyle, showPitchHandles, cameraMode, stageLayout, danceStyle }}
+              settings={{
+                lyricStyle,
+                showPitchHandles,
+                cameraMode,
+                stageLayout,
+                danceStyle,
+                danceAmount,
+                danceWho,
+              }}
               onFrame={onFrame}
             />
             <Transport
@@ -417,13 +428,62 @@ export function App() {
                     setDanceStyle((e.currentTarget as HTMLSelectElement).value as DanceStyle)
                   }
                 >
-                  <option value="auto">Auto: moves picked from the tempo</option>
-                  <option value="chill">Chill: sway and breathe</option>
-                  <option value="groove">Groove: bob, step, twist</option>
-                  <option value="hype">Hype: bounce and jump</option>
+                  <optgroup label="Mixes (change every 4 bars)">
+                    <option value="auto">Auto: picked from the tempo</option>
+                    <option value="chill">Chill: sway and breathe</option>
+                    <option value="groove">Groove: bob, step, twist</option>
+                    <option value="hype">Hype: bounce and jump</option>
+                  </optgroup>
+                  <optgroup label="One move, all song">
+                    <option value="bounce">Bounce on every beat</option>
+                    <option value="bob">Bob: dip on every beat</option>
+                    <option value="hopside">Hop side to side</option>
+                    <option value="jump">Big jump every other beat</option>
+                    <option value="pulse">Pulse: grow on the beat</option>
+                    <option value="nod">Nod on the beat</option>
+                    <option value="rock">Rock left and right</option>
+                    <option value="sway">Sway</option>
+                    <option value="step">Step side to side</option>
+                    <option value="wiggle">Wiggle</option>
+                    <option value="twist">Twist</option>
+                    <option value="shake">Shake</option>
+                    <option value="breathe">Breathe (gentle)</option>
+                    <option value="float">Float (slow drift)</option>
+                    <option value="spin">Spin every bar</option>
+                  </optgroup>
                   <option value="still">Still</option>
                 </select>
               </label>
+              {danceStyle !== 'still' && (
+                <>
+                  <label class="field">
+                    Move size
+                    <select
+                      value={String(danceAmount)}
+                      onChange={(e) =>
+                        setDanceAmount(Number((e.currentTarget as HTMLSelectElement).value))
+                      }
+                    >
+                      <option value="0.5">Small</option>
+                      <option value="1">Normal</option>
+                      <option value="1.6">Big</option>
+                    </select>
+                  </label>
+                  <label class="field">
+                    Who dances
+                    <select
+                      value={danceWho}
+                      onChange={(e) =>
+                        setDanceWho((e.currentTarget as HTMLSelectElement).value as DanceWho)
+                      }
+                    >
+                      <option value="singers-more">Everyone, singers dance more</option>
+                      <option value="singers-only">Only whoever is singing</option>
+                      <option value="everyone">Everyone the same</option>
+                    </select>
+                  </label>
+                </>
+              )}
             </section>
 
             <section>
@@ -568,7 +628,14 @@ export function App() {
               >
                 <option value="below">Under the notes</option>
                 <option value="inside">Inside the notes (fills as sung)</option>
-                <option value="pop">Pop up as they're sung</option>
+                <optgroup label="Pop up as they're sung">
+                  <option value="pop">Pop: bounce up with a highlight</option>
+                  <option value="bubble">Speech bubbles</option>
+                  <option value="stamp">Stamp: slam down in a block</option>
+                  <option value="type">Typewriter: letter by letter</option>
+                  <option value="wave">Wave: letters jump in</option>
+                  <option value="float">Float away after singing</option>
+                </optgroup>
                 <option value="caption">Caption line at the bottom</option>
                 <option value="off">Off</option>
               </select>
@@ -596,6 +663,8 @@ export function App() {
                   cameraMode,
                   stageLayout,
                   danceStyle,
+                  danceAmount,
+                  danceWho,
                   width: aspect.width,
                   height: aspect.height,
                 }}

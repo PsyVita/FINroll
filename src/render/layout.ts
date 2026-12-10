@@ -42,7 +42,7 @@ export function computeLayout(w: number, h: number, stageLayout: StageLayout): L
   if (stageLayout === 'duet') {
     // Columns on both sides. In 9:16 they share the roll's height and stop
     // above the Shorts UI zone, like everything else.
-    const sideW = Math.round(w * (portrait ? 0.24 : w / h > 1.4 ? 0.2 : 0.22));
+    const sideW = Math.round(w * (portrait ? 0.19 : w / h > 1.4 ? 0.14 : 0.16));
     const top = portrait ? h * 0.07 : 0;
     const bottom = portrait ? h * 0.84 : h;
     const pad = portrait ? 0 : u * 4;
@@ -52,11 +52,11 @@ export function computeLayout(w: number, h: number, stageLayout: StageLayout): L
   } else if (portrait) {
     const withStage = stageLayout === 'side';
     const top = h * 0.07;
-    const rollBottom = withStage ? h * 0.6 : h * 0.84;
+    const rollBottom = withStage ? h * 0.67 : h * 0.84;
     rollArea = { x: 0, y: top, w, h: rollBottom - top };
     if (withStage) stages.push({ x: 0, y: rollBottom, w, h: h * 0.84 - rollBottom });
   } else {
-    const stageW = stageLayout === 'side' ? Math.round(w * (w / h > 1.4 ? 0.24 : 0.3)) : 0;
+    const stageW = stageLayout === 'side' ? Math.round(w * (w / h > 1.4 ? 0.17 : 0.22)) : 0;
     rollArea = { x: 0, y: u * 4, w: w - stageW, h: h - u * 8 };
     if (stageW) stages.push({ x: w - stageW, y: 0, w: stageW, h });
   }
