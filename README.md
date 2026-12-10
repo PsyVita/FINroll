@@ -1,0 +1,71 @@
+# finroll
+
+Turn a **Synthesizer V** project (`.svp`) plus its rendered audio into a synced, stylized
+piano-roll animation — notes, pitch curves, lyrics — for YouTube Shorts and regular videos.
+
+> **Status: early development.** Right now finroll can open a `.svp` file and show what it
+> understood (tracks, notes, timing). Playback, visual styles and MP4 export are on the way —
+> see the roadmap below.
+
+**Try it:** _link appears here once GitHub Pages is set up_
+
+## Privacy
+
+finroll runs entirely in your browser. Your project and audio files are read locally and are
+**never uploaded** anywhere.
+
+## Using it
+
+1. Open the site in a desktop browser (Chrome or Edge recommended — video export will use
+   WebCodecs).
+2. Click **Open .svp…** or drag a `.svp` file onto the page.
+3. The **Debug** tab lists every track and note. Bar : beat numbers match SynthV's ruler.
+
+Tested with projects saved by Synthesizer V Studio 2 (file version 204).
+
+## Roadmap
+
+| Milestone | What you get                                                              | Status |
+| --------- | ------------------------------------------------------------------------- | ------ |
+| M0        | App scaffold, canvas with 9:16 / 16:9 / 1:1 formats                       | ✅     |
+| M1        | `.svp` parser + debug view                                                | ✅     |
+| M2        | Classic piano-roll preview synced to your audio                           | next   |
+| M3        | Accurate pitch curves (SynthV script or pitch tracking from stems)        |        |
+| M4        | MP4 export (1080×1920 @ 60 fps, 1920×1080 @ 30 fps)                       |        |
+| M5–M7     | Visual styles: Neon Night, Karaoke Pop, Duet Lanes, Ink & Paper, Orbit, … |        |
+| M8        | Polish, title/credit cards, keyboard shortcuts                            |        |
+
+The full design is in [PLAN.md](PLAN.md).
+
+## Development
+
+Requires Node.js 20+.
+
+```bash
+npm install
+npm run dev        # http://localhost:5173
+npm test           # unit tests
+npm run lint
+npm run build      # static site in dist/
+```
+
+Put your own `.svp` files in `fixtures/` to have the test suite parse them. That folder is
+gitignored so your songs stay private.
+
+Every push to `main` is built and deployed to GitHub Pages by
+[.github/workflows/deploy.yml](.github/workflows/deploy.yml).
+
+## No generative AI in the product
+
+finroll has no AI image, video, voice or music generation, and ships no AI-generated assets.
+Visuals are drawn procedurally; fonts and textures are properly licensed and listed in
+[ASSETS.md](ASSETS.md). Pitch tracking uses classical signal processing (YIN), not neural
+networks.
+
+The source code is written with help from an AI coding assistant (Claude Code) and
+reviewed by the maintainer.
+
+## License
+
+[MIT](LICENSE). Synthesizer V is a trademark of Dreamtonics; finroll is an independent
+project and is not affiliated with or endorsed by Dreamtonics.

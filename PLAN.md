@@ -255,7 +255,7 @@ Later: WebGL backend, desktop packaging (Tauri), batch CLI, OpenUtau `.ustx` / M
 
 - The reference Short couldn't be viewed during planning. What did you like about it (scroll direction, lyric style, colors, pacing)? Use the answer to tune **Classic Roll**.
 - Browser app OK for now, or do you want a desktop app eventually?
-- Public release or private tool? (Affects README, license, and the disclosure note.)
+- ~~Public release or private tool?~~ **Answered: public release, zero budget.** → MIT license, public GitHub repo, free GitHub Pages hosting via `.github/workflows/deploy.yml`, README with an AI-assistance disclosure and a "not affiliated with Dreamtonics" note.
 
 ---
 
