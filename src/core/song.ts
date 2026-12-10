@@ -2,6 +2,7 @@
 // All times are in SECONDS from the start of the project, already passed
 // through the tempo map — renderers never see blicks.
 
+import type { PitchCurve } from './pitch/curve';
 import type { TempoMap, MeterMap } from './timeline';
 
 export type ParamName =
@@ -68,7 +69,7 @@ export type Track = {
   notes: Note[]; // sorted by t0
   params: Partial<Record<ParamName, Curve>>;
   pitchControls: PitchControl[];
-  pitch?: unknown; // PitchCurve — arrives in M2/M3
+  pitch?: PitchCurve;
   pitchSource?: 'sidecar' | 'tracked' | 'reconstructed';
 };
 

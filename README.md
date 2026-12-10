@@ -3,9 +3,9 @@
 Turn a **Synthesizer V** project (`.svp`) plus its rendered audio into a synced, stylized
 piano-roll animation — notes, pitch curves, lyrics — for YouTube Shorts and regular videos.
 
-> **Status: early development.** Right now finroll can open a `.svp` file and show what it
-> understood (tracks, notes, timing). Playback, visual styles and MP4 export are on the way —
-> see the roadmap below.
+> **Status: early development.** finroll can open a `.svp` file plus your audio and play a
+> synced piano-roll preview. More visual styles and MP4 export are on the way — see the
+> roadmap below.
 
 **Try it:** https://psyvita.github.io/finroll/
 
@@ -18,8 +18,11 @@ finroll runs entirely in your browser. Your project and audio files are read loc
 
 1. Open the site in a desktop browser (Chrome or Edge recommended — video export will use
    WebCodecs).
-2. Click **Open .svp…** or drag a `.svp` file onto the page.
-3. The **Debug** tab lists every track and note. Bar : beat numbers match SynthV's ruler.
+2. Click **Open .svp…** and **Open audio…** (or drag both onto the page). Use the full mix
+   bounced from SynthV or your DAW, starting at the project start.
+3. Press **Space** to play. Turn tracks on/off in the sidebar.
+4. If the notes run ahead of or behind the audio, adjust **Sync offset** (`[` / `]` = ±10 ms).
+5. The **Debug** tab lists every track and note. Bar : beat numbers match SynthV's ruler.
 
 Tested with projects saved by Synthesizer V Studio 2 (file version 204).
 

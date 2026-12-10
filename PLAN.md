@@ -155,6 +155,8 @@ The file stores only the user's pitch **deviation** (`pitchDelta`), not the fina
 
 ---
 
+**M2 findings on `pitchControls` (for M3):** in fishbrain/endcredit the handles sit on the note pitches and trace transitions densely (often as duplicated pairs at the same time — probably segment boundaries). In ghosttrain they are frequently several semitones away from the current notes, apparently left over after notes were edited. So they can't be trusted blindly; M2's reconstructed line ignores them. The preview has a "SynthV pitch handles (debug)" overlay to compare them visually. The SynthV-script sidecar (source 1) remains the reliable way to get SV's real curve.
+
 ## 6. Timing, audio, sections
 
 - Global **sync offset** slider (ms) + "align to first vocal onset" helper — exports from Logic/SV can include lead-in silence.
@@ -265,3 +267,8 @@ Later: WebGL backend, desktop packaging (Tauri), batch CLI, OpenUtau `.ustx` / M
 - **M0 — Lint/format: ESLint (flat config, typescript-eslint) + Prettier.** ESLint also enforces the §10 rules mechanically: `Math.random`/`Date.now` are errors in `src/render/`, and DOM globals are errors in `src/core/`.
 - **M1 — Times stored in seconds, converted once at load.** Renderers never touch blicks. `src/core/timeline.ts` keeps the blick↔seconds/bar:beat math in one place.
 - **M1 — Fixtures summary:** endcredit (6 tracks, 125 BPM, Japanese), fishbrain (5 tracks, 5 tempo changes + 2/4 bar, English, rap notes), ghosttrain (10 tracks, 160 BPM 2/4, English + Japanese "DARARI" tracks). Ghost Train's folder also has stems + full mix for M2/M3.
+- **M2 — Clock = Web Audio.** `AudioContext.currentTime` (minus output latency) drives the preview; `<audio>.currentTime` updates too coarsely and makes notes jitter. Song time = audio time − sync offset. The offset is remembered per project file name (localStorage).
+- **M2 — Ghost Train sync verified at 0 ms:** cross-correlating the SynthV stem against the Logic bounce (`Project 1.wav`) peaks at lag 0 (±10 ms). SynthV stems start at project time 0; consonants start ~45 ms before the note onset, as expected.
+- **M2 — Follow-pitch camera pulled forward from M6.** Showing the whole song's pitch range made lanes unreadable (10 tracks spanned ~3.5 octaves). `render/camera.ts` zooms to notes near the playhead: raw min/max over [t−3 s, t+7 s] in 0.5 s bins, then an exact time-average over ±2.5 s, so it glides (tested: < 0.2 semitone per 60 fps frame) and stays a pure function of t.
+- **M2 — Track colors:** SynthV gives most tracks the same default green, so Classic Roll uses SV colors only when every visible track has a distinct one; otherwise a 10-color palette in display order.
+- **M2 — Known gaps:** lyrics on very short notes overlap (fix with the lyrics layer in M5); 9:16 still scrolls horizontally (vertical falling-notes layout is M6); no "align to first vocal onset" button yet (needs audio features, M3/M6).

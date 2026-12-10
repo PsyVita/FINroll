@@ -1,37 +1,109 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
-import { ASPECT_PRESETS, fitInside, getAspect, type AspectId } from '../core/aspect';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { ASPECT_PRESETS, getAspect, type AspectId } from '../core/aspect';
+import { formatTime } from '../core/music';
 import { loadSvp, SvpParseError, type LoadResult } from '../core/svp';
-import { render } from '../render/engine';
+import { buildScene } from '../render/scene';
 import { DebugView } from './DebugView';
+import { Player } from './player';
+import { Stage } from './Stage';
+import { Transport } from './Transport';
 
 type Loaded = { fileName: string; result: LoadResult };
 type View = 'preview' | 'debug';
 
+const AUDIO_EXT = /\.(wav|mp3|m4a|aac|flac|ogg|opus|aif|aiff)$/i;
+
+/** localStorage can throw (private mode, blocked storage) — never let that break the app. */
+const storage = {
+  get(key: string): string | null {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  },
+  set(key: string, value: string) {
+    try {
+      localStorage.setItem(key, value);
+    } catch {
+      /* ignore */
+    }
+  },
+};
+
 export function App() {
+  const player = useMemo(() => new Player(), []);
   const [view, setView] = useState<View>('preview');
   const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const [audioName, setAudioName] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [aspectId, setAspectId] = useState<AspectId>('16:9');
+  const [visibleIds, setVisibleIds] = useState<Set<string>>(new Set());
+  const [syncOffsetMs, setSyncOffsetMs] = useState(0);
+  const [showLyrics, setShowLyrics] = useState(true);
+  const [showPitchHandles, setShowPitchHandles] = useState(false);
+
+  const song = loaded?.result.song ?? null;
+  const scene = useMemo(() => (song ? buildScene(song, visibleIds) : null), [song, visibleIds]);
+  const aspect = getAspect(aspectId);
+
+  // Remember the sync offset per project file name.
+  const offsetKey = loaded ? `finroll:offset:${loaded.fileName}` : null;
+  const changeOffset = (ms: number) => {
+    const v = Math.round(Math.max(-5000, Math.min(5000, ms)));
+    setSyncOffsetMs(v);
+    if (offsetKey) storage.set(offsetKey, String(v));
+  };
+
+  useEffect(() => {
+    player.fallbackDuration = (song?.durationSec ?? 0) + Math.max(0, syncOffsetMs / 1000) + 1;
+  }, [player, song, syncOffsetMs]);
+  useEffect(() => {
+    player.onEnded = () => setPlaying(false);
+  }, [player]);
+
+  const togglePlay = useCallback(() => {
+    if (player.isPlaying) player.pause();
+    else player.play();
+    setPlaying(player.isPlaying);
+  }, [player]);
 
   async function openFile(file: File) {
     setError(null);
     try {
-      const result = loadSvp(await file.text());
-      setLoaded({ fileName: file.name, result });
-      setView('debug');
+      if (file.name.toLowerCase().endsWith('.svp')) {
+        const result = loadSvp(await file.text());
+        setLoaded({ fileName: file.name, result });
+        setVisibleIds(new Set(result.song.tracks.filter((t) => t.visible).map((t) => t.id)));
+        setSyncOffsetMs(Number(storage.get(`finroll:offset:${file.name}`) ?? 0) || 0);
+        player.seek(0);
+      } else if (AUDIO_EXT.test(file.name) || file.type.startsWith('audio/')) {
+        setBusy(`Decoding ${file.name}…`);
+        await player.load(await file.arrayBuffer());
+        setAudioName(file.name);
+      } else {
+        setError(`Don't know what to do with "${file.name}". Drop a .svp or an audio file.`);
+      }
     } catch (err) {
-      // SvpParseError messages are written for the user; anything else is a bug.
-      setError(err instanceof SvpParseError ? err.message : `Unexpected error: ${String(err)}`);
+      setError(
+        err instanceof SvpParseError
+          ? err.message
+          : `Could not open ${file.name}: ${(err as Error).message ?? String(err)}`,
+      );
       console.error(err);
+    } finally {
+      setBusy(null);
     }
   }
 
-  // Drag-and-drop a .svp anywhere on the page.
+  // Drag-and-drop files anywhere (a .svp and an audio file can be dropped together).
   useEffect(() => {
     const onDragOver = (e: DragEvent) => e.preventDefault();
     const onDrop = (e: DragEvent) => {
       e.preventDefault();
-      const file = e.dataTransfer?.files[0];
-      if (file) void openFile(file);
+      for (const file of Array.from(e.dataTransfer?.files ?? [])) void openFile(file);
     };
     window.addEventListener('dragover', onDragOver);
     window.addEventListener('drop', onDrop);
@@ -41,24 +113,59 @@ export function App() {
     };
   }, []);
 
+  // Keyboard shortcuts (ignored while typing in an input).
+  const offsetRef = useRef(syncOffsetMs);
+  offsetRef.current = syncOffsetMs;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement;
+      if (el.tagName === 'INPUT' && (el as HTMLInputElement).type !== 'range') return;
+      if (el.tagName === 'SELECT' || el.tagName === 'TEXTAREA') return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        togglePlay();
+      } else if (e.code === 'ArrowLeft') player.seek(player.time - (e.shiftKey ? 1 : 5));
+      else if (e.code === 'ArrowRight') player.seek(player.time + (e.shiftKey ? 1 : 5));
+      else if (e.key === '[') changeOffset(offsetRef.current - 10);
+      else if (e.key === ']') changeOffset(offsetRef.current + 10);
+      else return;
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  // Transport bar is updated from the animation loop, not via state.
+  const timeRef = useRef<HTMLSpanElement>(null);
+  const scrubRef = useRef<HTMLInputElement>(null);
+  const onFrame = useCallback(
+    (audioTime: number) => {
+      const scrub = scrubRef.current;
+      if (scrub) {
+        const max = String(player.duration);
+        if (scrub.max !== max) scrub.max = max;
+        if (document.activeElement !== scrub || player.isPlaying) scrub.value = String(audioTime);
+      }
+      if (timeRef.current) {
+        timeRef.current.textContent = `${formatTime(audioTime)} / ${formatTime(player.duration)}`;
+      }
+    },
+    [player],
+  );
+
+  const toggleTrack = (id: string) =>
+    setVisibleIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
   return (
     <div class="app">
       <header class="toolbar">
         <strong class="brand">finroll</strong>
-        <label class="button">
-          Open .svp…
-          <input
-            type="file"
-            accept=".svp"
-            hidden
-            onChange={(e) => {
-              const input = e.currentTarget as HTMLInputElement;
-              const file = input.files?.[0];
-              if (file) void openFile(file);
-              input.value = ''; // allow re-opening the same file after editing it in SynthV
-            }}
-          />
-        </label>
+        <FileButton label="Open .svp…" accept=".svp" onFile={openFile} />
+        <FileButton label="Open audio…" accept="audio/*,.wav,.mp3,.m4a,.flac" onFile={openFile} />
         <nav class="tabs">
           <button class={view === 'preview' ? 'active' : ''} onClick={() => setView('preview')}>
             Preview
@@ -72,87 +179,163 @@ export function App() {
             Debug
           </button>
         </nav>
-        {loaded && <span class="muted">{loaded.fileName}</span>}
+        <span class="muted files">
+          {loaded?.fileName ?? 'no project'} · {audioName ?? 'no audio'}
+        </span>
       </header>
       {error && <div class="error">⚠ {error}</div>}
+      {busy && <div class="notice">{busy}</div>}
+
       {view === 'debug' && loaded ? (
         <main class="page">
           <DebugView fileName={loaded.fileName} result={loaded.result} />
         </main>
       ) : (
-        <Preview />
+        <div class="workspace">
+          <div class="center">
+            <Stage
+              player={player}
+              scene={scene}
+              aspect={aspect}
+              syncOffsetMs={syncOffsetMs}
+              settings={{ showLyrics, showPitchHandles }}
+              onFrame={onFrame}
+            />
+            <Transport
+              player={player}
+              playing={playing}
+              onToggle={togglePlay}
+              refs={{ time: timeRef, scrub: scrubRef }}
+            />
+          </div>
+          <aside class="sidebar">
+            <section>
+              <h4>Format</h4>
+              <select
+                value={aspectId}
+                onChange={(e) =>
+                  setAspectId((e.currentTarget as HTMLSelectElement).value as AspectId)
+                }
+              >
+                {ASPECT_PRESETS.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            </section>
+
+            <section>
+              <h4>Sync offset</h4>
+              <p class="hint">
+                If the notes run ahead of the audio, increase this. Shortcut: <kbd>[</kbd>{' '}
+                <kbd>]</kbd> = ±10 ms.
+              </p>
+              <div class="offset">
+                <button onClick={() => changeOffset(syncOffsetMs - 10)}>−10</button>
+                <input
+                  type="number"
+                  step={1}
+                  value={syncOffsetMs}
+                  onChange={(e) =>
+                    changeOffset(Number((e.currentTarget as HTMLInputElement).value))
+                  }
+                />
+                <span>ms</span>
+                <button onClick={() => changeOffset(syncOffsetMs + 10)}>+10</button>
+              </div>
+              <input
+                type="range"
+                min={-2000}
+                max={2000}
+                step={5}
+                value={syncOffsetMs}
+                onInput={(e) => changeOffset(Number((e.currentTarget as HTMLInputElement).value))}
+                aria-label="Sync offset"
+              />
+            </section>
+
+            {song && (
+              <section>
+                <h4>Tracks</h4>
+                <ul class="tracklist">
+                  {song.tracks.map((t) => {
+                    const st = scene?.tracks.find((s) => s.track.id === t.id);
+                    return (
+                      <li key={t.id}>
+                        <label>
+                          <input
+                            type="checkbox"
+                            checked={visibleIds.has(t.id)}
+                            onChange={() => toggleTrack(t.id)}
+                          />
+                          <span class="swatch" style={{ background: st?.color ?? 'transparent' }} />
+                          <span class="tname">{t.name}</span>
+                          <span class="muted"> · {t.notes.length}</span>
+                        </label>
+                      </li>
+                    );
+                  })}
+                </ul>
+                <p class="hint">
+                  Pitch line: <span class="badge">approximate</span> (rebuilt from notes)
+                </p>
+              </section>
+            )}
+
+            <section>
+              <h4>Show</h4>
+              <label class="check">
+                <input
+                  type="checkbox"
+                  checked={showLyrics}
+                  onChange={() => setShowLyrics(!showLyrics)}
+                />{' '}
+                Lyrics
+              </label>
+              <label class="check">
+                <input
+                  type="checkbox"
+                  checked={showPitchHandles}
+                  onChange={() => setShowPitchHandles(!showPitchHandles)}
+                />{' '}
+                SynthV pitch handles (debug)
+              </label>
+            </section>
+
+            <section class="hint">
+              <kbd>Space</kbd> play/pause · <kbd>←</kbd> <kbd>→</kbd> ±5 s (<kbd>Shift</kbd> ±1 s)
+            </section>
+          </aside>
+        </div>
       )}
     </div>
   );
 }
 
-/** M0 test card. In M2 this becomes the real Classic Roll preview. */
-function Preview() {
-  const [aspectId, setAspectId] = useState<AspectId>('9:16');
-  const [playing, setPlaying] = useState(true);
-  const aspect = getAspect(aspectId);
-
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const stageRef = useRef<HTMLDivElement>(null);
-  const [displaySize, setDisplaySize] = useState({ width: 0, height: 0 });
-
-  // Scale the canvas (via CSS) to fit the stage whenever the window or aspect changes.
-  useEffect(() => {
-    const stage = stageRef.current;
-    if (!stage) return;
-    const update = () =>
-      setDisplaySize(fitInside(aspect.width, aspect.height, stage.clientWidth, stage.clientHeight));
-    update();
-    const observer = new ResizeObserver(update);
-    observer.observe(stage);
-    return () => observer.disconnect();
-  }, [aspect.width, aspect.height]);
-
-  // Preview clock. The UI owns "what time is it"; render() just receives `t`.
-  // In M2 this clock gets replaced by the audio element's currentTime.
-  const timeRef = useRef(0);
-  useEffect(() => {
-    const ctx = canvasRef.current?.getContext('2d');
-    if (!ctx) return;
-    let frameId = 0;
-    let last = performance.now();
-    const tick = (now: number) => {
-      if (playing) timeRef.current += (now - last) / 1000;
-      last = now;
-      render(ctx, { width: aspect.width, height: aspect.height }, timeRef.current);
-      frameId = requestAnimationFrame(tick);
-    };
-    frameId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frameId);
-  }, [aspect.width, aspect.height, playing]);
-
+function FileButton({
+  label,
+  accept,
+  onFile,
+}: {
+  label: string;
+  accept: string;
+  onFile: (f: File) => void;
+}) {
   return (
-    <>
-      <div class="subbar">
-        <label>
-          Format{' '}
-          <select
-            value={aspectId}
-            onChange={(e) => setAspectId((e.currentTarget as HTMLSelectElement).value as AspectId)}
-          >
-            {ASPECT_PRESETS.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <button onClick={() => setPlaying((p) => !p)}>{playing ? 'Pause' : 'Play'}</button>
-      </div>
-      <main class="stage" ref={stageRef}>
-        {/* width/height attributes = real output resolution; style = on-screen size. */}
-        <canvas
-          ref={canvasRef}
-          width={aspect.width}
-          height={aspect.height}
-          style={{ width: `${displaySize.width}px`, height: `${displaySize.height}px` }}
-        />
-      </main>
-    </>
+    <label class="button">
+      {label}
+      <input
+        type="file"
+        accept={accept}
+        hidden
+        onChange={(e) => {
+          const input = e.currentTarget as HTMLInputElement;
+          const file = input.files?.[0];
+          if (file) onFile(file);
+          input.value = ''; // allow re-opening the same file after editing it
+        }}
+      />
+    </label>
   );
 }
