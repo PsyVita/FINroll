@@ -1,8 +1,93 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { ASPECT_PRESETS, fitInside, getAspect, type AspectId } from '../core/aspect';
+import { loadSvp, SvpParseError, type LoadResult } from '../core/svp';
 import { render } from '../render/engine';
+import { DebugView } from './DebugView';
+
+type Loaded = { fileName: string; result: LoadResult };
+type View = 'preview' | 'debug';
 
 export function App() {
+  const [view, setView] = useState<View>('preview');
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function openFile(file: File) {
+    setError(null);
+    try {
+      const result = loadSvp(await file.text());
+      setLoaded({ fileName: file.name, result });
+      setView('debug');
+    } catch (err) {
+      // SvpParseError messages are written for the user; anything else is a bug.
+      setError(err instanceof SvpParseError ? err.message : `Unexpected error: ${String(err)}`);
+      console.error(err);
+    }
+  }
+
+  // Drag-and-drop a .svp anywhere on the page.
+  useEffect(() => {
+    const onDragOver = (e: DragEvent) => e.preventDefault();
+    const onDrop = (e: DragEvent) => {
+      e.preventDefault();
+      const file = e.dataTransfer?.files[0];
+      if (file) void openFile(file);
+    };
+    window.addEventListener('dragover', onDragOver);
+    window.addEventListener('drop', onDrop);
+    return () => {
+      window.removeEventListener('dragover', onDragOver);
+      window.removeEventListener('drop', onDrop);
+    };
+  }, []);
+
+  return (
+    <div class="app">
+      <header class="toolbar">
+        <strong class="brand">finroll</strong>
+        <label class="button">
+          Open .svp…
+          <input
+            type="file"
+            accept=".svp"
+            hidden
+            onChange={(e) => {
+              const input = e.currentTarget as HTMLInputElement;
+              const file = input.files?.[0];
+              if (file) void openFile(file);
+              input.value = ''; // allow re-opening the same file after editing it in SynthV
+            }}
+          />
+        </label>
+        <nav class="tabs">
+          <button class={view === 'preview' ? 'active' : ''} onClick={() => setView('preview')}>
+            Preview
+          </button>
+          <button
+            class={view === 'debug' ? 'active' : ''}
+            onClick={() => setView('debug')}
+            disabled={!loaded}
+            title={loaded ? '' : 'Open a .svp first'}
+          >
+            Debug
+          </button>
+        </nav>
+        {loaded && <span class="muted">{loaded.fileName}</span>}
+      </header>
+      {error && <div class="error">⚠ {error}</div>}
+      {view === 'debug' && loaded ? (
+        <main class="page">
+          <DebugView fileName={loaded.fileName} result={loaded.result} />
+        </main>
+      ) : (
+        <Preview />
+      )}
+    </div>
+  );
+}
+
+/** M0 test card. In M2 this becomes the real Classic Roll preview. */
+function Preview() {
   const [aspectId, setAspectId] = useState<AspectId>('9:16');
   const [playing, setPlaying] = useState(true);
   const aspect = getAspect(aspectId);
@@ -42,9 +127,8 @@ export function App() {
   }, [aspect.width, aspect.height, playing]);
 
   return (
-    <div class="app">
-      <header class="toolbar">
-        <strong class="brand">finroll</strong>
+    <>
+      <div class="subbar">
         <label>
           Format{' '}
           <select
@@ -59,7 +143,7 @@ export function App() {
           </select>
         </label>
         <button onClick={() => setPlaying((p) => !p)}>{playing ? 'Pause' : 'Play'}</button>
-      </header>
+      </div>
       <main class="stage" ref={stageRef}>
         {/* width/height attributes = real output resolution; style = on-screen size. */}
         <canvas
@@ -69,6 +153,6 @@ export function App() {
           style={{ width: `${displaySize.width}px`, height: `${displaySize.height}px` }}
         />
       </main>
-    </div>
+    </>
   );
 }

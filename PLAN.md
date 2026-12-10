@@ -81,19 +81,29 @@ finroll/
 - `.svp` is a JSON text file.
 - 1 quarter note = **705,600,000 blicks** (`SV.QUARTER` in the scripting API).
 
-**Expected structure (verify)** — SynthV Studio 2 may add fields. Parse permissively: ignore unknown keys, never crash on a missing optional key, and log warnings.
+**Confirmed from fixtures** (M1 — 3 SynthV Studio 2 projects, file `"version": 204`). Parse permissively anyway: ignore unknown keys, never crash on a missing optional key, warn instead.
 
-- File may end with a trailing `\0` → strip before `JSON.parse`.
-- `time.tempo[]`: `{ position (blicks), bpm }` → piecewise tempo map. Blicks→seconds must integrate across tempo changes.
-- `time.meter[]`: `{ index (measure), numerator, denominator }` → bar/beat grid.
-- `library[]`: reusable note groups `{ uuid, name, notes[], parameters{} }`.
-- `tracks[]`: `{ name, dispColor, dispOrder, mixer{ mute, solo, gainDecibel }, mainGroup{ notes[], parameters{} }, mainRef{ blickOffset, pitchOffset, voice{}, database{ name, language } }, groups[]{ groupID, blickOffset, pitchOffset, ... } }`
-  - Resolve every group reference: note time += `blickOffset`, note pitch += `pitchOffset` (semitones). Skip instrumental/audio groups.
-- Note: `{ onset, duration, lyrics, phonemes, pitch (MIDI number), detune (cents), attributes{} }`
-  - Lyric `"-"` = continuation of the previous syllable (melisma) → draw as a tail of the previous lyric, not as text. Handle breath notes and empty lyrics gracefully.
-- Parameters: `{ mode, points: [b0, v0, b1, v1, ...] }` (flat array). Likely keys: `pitchDelta` (cents), `vibratoEnv`, `loudness` (dB), `tension`, `breathiness`, `voicing`, `gender`, `toneShift`. Implement linear and cubic interpolation; check which `mode` values appear.
-- `dispColor`: hex string, possibly with an alpha byte (verify) → default track color.
-- Markers/sections may exist somewhere in the file (verify).
+- Fixture files did **not** end with `\0`; the parser still strips a trailing NUL/BOM just in case.
+- `time.tempo[]`: `{ position (blicks), bpm }` → piecewise tempo map (fishbrain has 5 tempo changes). `time.startTimeSeconds` exists (always 0 so far) — meaning unknown, ignored with a warning if non-zero **(verify)**.
+- `time.meter[]`: `{ index (0-based measure), numerator, denominator }` (fishbrain has a 2/4 bar at bar 119).
+- `library[]`: note groups `{ name, uuid, notes[], parameters{}, pitchControls[], vocalModes{}, musicalScale{} }`. Nearly all notes live here; `mainGroup` was empty in every fixture (still supported).
+- `tracks[]`: `{ name, dispColor, dispOrder, renderEnabled, mixer{ gainDecibel, pan, mute, solo, display, fx... }, mainGroup, mainRef, groups[] }`. Array order ≠ display order → sort by `dispOrder`. Empty tracks ("Unnamed Track") are common → skipped with an info message.
+- **Group refs** `groups[]` / `mainRef`: `{ groupID, blickOffset, pitchOffset, blickAbsoluteBegin, blickAbsoluteEnd, mute, isInstrumental, database{ name, language, languageOverride, backendType }, voice{}, takes{} }`.
+  - note time += `blickOffset` (**can be negative**), pitch += `pitchOffset`.
+  - **Clip window**: `blickAbsoluteBegin/End` are absolute project blicks; `End = -1` means open-ended. Notes whose (offset) onset is outside the window are not sung → dropped; a note running past the end is cut at the end. (10 of 3,777 fixture notes were outside.) **(verify edge case: SV may also drop notes that only partly overlap)**
+  - **Voice is per group ref**, not per track (`database.name`; can be `""`). Track voice = the voice used by most notes.
+  - Sung language = `database.languageOverride` if non-empty, else `database.language` (e.g. Japanese voicebank singing English).
+- Note: `{ uuid, musicalType ("singing" | "rap"), lyrics, phonemes, accent, onset, duration, pitch, detune, attributes{ muted, evenSyllableDuration, expValueX/Y, ... }, takes{} }`. `attributes.muted` notes are skipped.
+  - Lyric `"-"` = melisma (previous syllable continues on a new pitch).
+  - Lyric `"+"` = **next syllable of the previous multi-syllable word** (e.g. `falter` `+` → fal·ter; the word text sits on the first note). Not text to draw.
+  - Lyrics can be Japanese characters (`だ`).
+- Parameters: `{ mode, points: [b0, v0, b1, v1, ...] }`, group-local blicks. Keys seen: `pitchDelta, vibratoEnv, loudness, tension, breathiness, voicing, gender, toneShift, mouthOpening`. Only mode seen: `"cubic"`. Most curves are empty or all-zero.
+  - Cubic interpolation implemented as Catmull-Rom — **(verify)** shape against SV in M3.
+- **`pitchControls[]` (new in SV2, matters for §5):** the manual pitch tuning lives here, not in `pitchDelta`. Items: `{ type: "point", pos, pitch, id }` or `{ type: "curve", pos, pitch, id, points: [dBlick, dSemitone, ...] }`. `pos` is group-local blicks, `pitch` is **absolute MIDI (fractional)**. ~19,700 points in the fixtures. Parsed into `Track.pitchControls` (seconds) for the M3 reconstruction.
+- `vocalModes{}`: per-mode curves (e.g. `Power`, `Cute`) — not used yet.
+- `dispColor`: ARGB hex, alpha first (`"ff7db235"` → `#7db235`). Most tracks share the default green, so themes will need their own palette.
+- No markers/sections found in any fixture.
+- Top-level also has `uuid, renderConfig, projectMixer, loopBegin, loopEnd, loopEnabled` — unused.
 - Reference for edge cases: **LibreSVIP** (MIT, Python) has an SVP model. Read it to confirm field meanings; don't vendor it.
 
 **Output of this stage: a normalized `Song`**
@@ -253,3 +263,5 @@ Later: WebGL backend, desktop packaging (Tauri), batch CLI, OpenUtau `.ustx` / M
 
 - **M0 — UI framework: Preact.** Same JSX/hooks model as React (skills transfer, lots of learning material), ~4 KB, and plays well with TypeScript. Svelte was the other option; its compiler magic is nice but a little harder to reason about when debugging.
 - **M0 — Lint/format: ESLint (flat config, typescript-eslint) + Prettier.** ESLint also enforces the §10 rules mechanically: `Math.random`/`Date.now` are errors in `src/render/`, and DOM globals are errors in `src/core/`.
+- **M1 — Times stored in seconds, converted once at load.** Renderers never touch blicks. `src/core/timeline.ts` keeps the blick↔seconds/bar:beat math in one place.
+- **M1 — Fixtures summary:** endcredit (6 tracks, 125 BPM, Japanese), fishbrain (5 tracks, 5 tempo changes + 2/4 bar, English, rap notes), ghosttrain (10 tracks, 160 BPM 2/4, English + Japanese "DARARI" tracks). Ghost Train's folder also has stems + full mix for M2/M3.
