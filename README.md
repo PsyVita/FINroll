@@ -7,7 +7,7 @@ piano-roll animation — notes, pitch curves, lyrics — for YouTube Shorts and 
 > understood (tracks, notes, timing). Playback, visual styles and MP4 export are on the way —
 > see the roadmap below.
 
-**Try it:** _link appears here once GitHub Pages is set up_
+**Try it:** https://psyvita.github.io/finroll/
 
 ## Privacy
 
