@@ -25,9 +25,9 @@ FINroll runs entirely in your browser. Your project and audio files are read loc
 3. Press **Space** to play. Turn tracks on/off in the sidebar.
 4. If the notes run ahead of or behind the audio, adjust **Sync offset** (`[` / `]` = ±10 ms).
 5. **Lyrics**: under the notes, inside the notes, popping up as sung, or a caption line.
-6. **Pictures**: add a picture for each singer — they stand on the stage and dance to the
+6. **Pictures**: add a picture for each singer — they stand on the piano roll and dance to the
    beat. You can also put your own picture on the pitch line instead of the fish.
-7. **Singers' stage**: beside the roll, **Duet** (one singer on each side), or off.
+7. **Singers' stage**: on the roll in the bottom-right corner, **Duet** (one singer in each bottom corner), or off. Pick the character size, the dance, and tune bounces/bobs with the sliders.
 8. **Export video** saves a video-only MP4 (whole song, or 30/60 s from the playhead, at 30
    or 60 fps). Put it at the start of your editor's timeline with your audio file.
 9. The **Debug** tab lists every track and note. Bar : beat numbers match SynthV's ruler.
