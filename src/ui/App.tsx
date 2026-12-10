@@ -8,7 +8,7 @@ import type { CameraMode } from '../render/camera';
 import { FONT } from '../render/riso';
 import type { DanceWho } from '../render/characterStage';
 import type { DanceStyle } from '../render/dance';
-import type { StageLayout } from '../render/layout';
+import type { StageLayout, StageSize } from '../render/layout';
 import type { LyricStyle } from '../render/lyrics';
 import { buildScene, type CharacterImage } from '../render/scene';
 import logoMark from '../assets/logo-mark.svg';
@@ -64,6 +64,7 @@ export function App() {
   const [danceStyle, setDanceStyle] = useState<DanceStyle>('auto');
   const [danceAmount, setDanceAmount] = useState(1);
   const [danceWho, setDanceWho] = useState<DanceWho>('singers-more');
+  const [stageSize, setStageSize] = useState<StageSize>('fit');
   const [characters, setCharacters] = useState<Map<string, CharacterImage>>(new Map());
   const [headImage, setHeadImage] = useState<CharacterImage | undefined>(undefined);
   // Detailed pitch lines per track id: tracked from a vocal stem, or pasted from SynthV.
@@ -355,6 +356,7 @@ export function App() {
                 danceStyle,
                 danceAmount,
                 danceWho,
+                stageSize,
               }}
               onFrame={onFrame}
             />
@@ -420,6 +422,21 @@ export function App() {
                 <option value="duet">Duet: one singer on each side of the roll</option>
                 <option value="off">Off</option>
               </select>
+              {stageLayout !== 'off' && (
+                <label class="field">
+                  Panel size
+                  <select
+                    value={stageSize}
+                    onChange={(e) =>
+                      setStageSize((e.currentTarget as HTMLSelectElement).value as StageSize)
+                    }
+                  >
+                    <option value="fit">Fit the pictures</option>
+                    <option value="slim">Slim</option>
+                    <option value="wide">Wide</option>
+                  </select>
+                </label>
+              )}
               <label class="field">
                 Dance
                 <select
@@ -665,6 +682,7 @@ export function App() {
                   danceStyle,
                   danceAmount,
                   danceWho,
+                  stageSize,
                   width: aspect.width,
                   height: aspect.height,
                 }}

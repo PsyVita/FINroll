@@ -45,7 +45,17 @@ const NOTE_HEIGHT = { slim: 0.62, withText: 0.88 };
 
 export function drawClassicRoll(ctx: Ctx2D, scene: Scene, s: RenderSettings, t: number) {
   const { width: w, height: h } = s;
-  const L = computeLayout(w, h, s.stageLayout ?? 'side');
+  // Who stands on the stage decides how wide it is (wide art gets more room).
+  const stageLayout = s.stageLayout ?? 'side';
+  const cast = stageLayout === 'duet' ? pickCast(scene, 2, true) : pickCast(scene, 4);
+  const aspectOf = (st: (typeof cast)[number]) =>
+    st.character ? st.character.width / st.character.height : 0;
+  const artAspect =
+    stageLayout === 'duet'
+      ? Math.max(0, ...cast.map(aspectOf))
+      : cast.reduce((sum, st) => sum + (aspectOf(st) || 0.5), 0) *
+        (cast.some((st) => st.character) ? 1 : 0);
+  const L = computeLayout(w, h, stageLayout, artAspect, s.stageSize ?? 'fit');
   const { u, roll, keys, playX } = L;
   const lyricStyle = s.lyricStyle ?? 'below';
   const noteHeight = lyricStyle === 'inside' ? NOTE_HEIGHT.withText : NOTE_HEIGHT.slim;
@@ -310,7 +320,7 @@ export function drawClassicRoll(ctx: Ctx2D, scene: Scene, s: RenderSettings, t: 
   const moves = { amount: s.danceAmount ?? 1, who: s.danceWho ?? 'singers-more' } as const;
   if (L.stages.length === 2) {
     // Duet: the two main singers, one on each side, facing the roll.
-    const [a, b] = pickCast(scene, 2, true);
+    const [a, b] = cast;
     if (a)
       drawCharacterStage(ctx, scene, L.stages[0]!, u, t, [a], 'right', {
         dance,
@@ -325,7 +335,7 @@ export function drawClassicRoll(ctx: Ctx2D, scene: Scene, s: RenderSettings, t: 
       });
   } else if (L.stages[0]) {
     const st = L.stages[0];
-    drawCharacterStage(ctx, scene, st, u, t, pickCast(scene, 4), st.x > 0 ? 'left' : null, {
+    drawCharacterStage(ctx, scene, st, u, t, cast, st.x > 0 ? 'left' : null, {
       dance,
       mirror: false,
       ...moves,

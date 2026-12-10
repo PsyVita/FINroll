@@ -118,7 +118,9 @@ export function drawCharacterStage(
     const mirror = opts.mirror !== (i % 2 === 1);
     const pose = dancePose(opts.dance, beats, beatsPerBar, bpm, amp, mirror);
 
-    ctx.globalAlpha = 0.5 + 0.5 * sing;
+    // Pictures stay solid (fading made art look washed out); badges dim a bit
+    // when their singer is resting.
+    ctx.globalAlpha = st.character ? 1 : 0.6 + 0.4 * sing;
     // Transform around the feet, so tilt and squash pivot on the floor.
     ctx.save();
     ctx.translate(cx + pose.dx * u, floorY + pose.dy * u);
@@ -126,8 +128,7 @@ export function drawCharacterStage(
     ctx.scale(pose.sx, pose.sy);
     if (st.character) {
       const img = st.character;
-      // As tall as the stage allows. Wide pictures may use a bit more than
-      // their slot (up to 1.5×) rather than shrinking to a sliver.
+      // As tall as the stage allows (the stage widens to fit, see layout.ts).
       const maxW = Math.min(r.w - u * 2, slotW * 1.05); // no overlapping neighbours
       const scale = Math.min(maxW / img.width, (slotH * 0.96) / img.height);
       const dw = img.width * scale;

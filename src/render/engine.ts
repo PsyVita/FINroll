@@ -9,7 +9,7 @@ import type { CameraMode } from './camera';
 import { drawClassicRoll, drawFish } from './classicRoll';
 import type { DanceWho } from './characterStage';
 import type { DanceStyle } from './dance';
-import type { StageLayout } from './layout';
+import type { StageLayout, StageSize } from './layout';
 import type { LyricStyle } from './lyrics';
 import { FONT, INK_NAVY, PAPER, RISO_INKS } from './riso';
 import type { Scene } from './scene';
@@ -32,6 +32,8 @@ export type RenderSettings = {
   /** Size of the dance moves (1 = normal). */
   danceAmount?: number;
   danceWho?: DanceWho;
+  /** Character panel width: fit the pictures (default), slim or wide. */
+  stageSize?: StageSize;
 };
 
 // Accept both on-screen and offscreen contexts: the exporter (M4) and the
