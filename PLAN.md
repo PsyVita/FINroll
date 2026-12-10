@@ -1,0 +1,255 @@
+# finroll — SynthV project → animated video
+
+> Working title (fin + piano roll). Rename freely.
+> A tool that takes a Synthesizer V project (`.svp`) plus the rendered audio and produces a synced, stylized animation — piano roll, pitch curves, lyrics, effects — for YouTube Shorts and regular videos.
+
+---
+
+## 0. How to use this file (for Claude Code)
+
+- Read the whole plan before writing code. Work milestone by milestone (§9) and meet each milestone's "done when" before moving on.
+- **Before M1, ask the user for 2–3 real `.svp` files** (ideally: one duet, one with heavy manual pitch tuning, one saved from the SynthV plugin inside Logic Pro) plus matching audio exports (full mix + solo vocal stems). Put them in `fixtures/` (gitignore them if the user prefers).
+- The owner is a student who wants to **understand and maintain** this code. Prefer clear code over clever code, comment the _why_, and explain non-obvious decisions in each milestone summary.
+- **Hard rule: no generative AI in the product or its bundled assets** (§10).
+- Anything marked **(verify)** below is a best guess. Check it against the fixtures before relying on it. If a fixture contradicts this doc, update this file and tell the user.
+- Owner's setup: Synthesizer V Studio 2 Pro, often used as a plugin inside Logic Pro. Makes covers and originals, often duets (e.g. two voicebanks trading lines). Lyrics are mostly English, sometimes Japanese or Thai.
+
+---
+
+## 1. Goals / non-goals
+
+**Goals**
+
+- Load `.svp` + audio → live preview in the browser → export MP4 (H.264 + AAC) at 1080×1920, 1920×1080 or 1080×1080, 30 or 60 fps.
+- Many visual styles built from **mix-and-match layers + presets**, not one fixed look.
+- Preview and export are **pixel-identical** (deterministic renderer).
+- Feels great on a phone: readable, hooky, rhythmic.
+
+**Non-goals (v1)**: editing the SVP, synthesizing vocals, live streaming, mobile app, any AI features.
+
+---
+
+## 2. Stack
+
+- **TypeScript + Vite**, single app (no monorepo).
+- **Canvas 2D** renderer for v1 (simple, fast enough for 1080p60 with caching). Keep it behind an interface so a PixiJS/WebGL backend can be added later for heavy effects.
+- **UI**: **Preact** (decided in M0 — see "Decisions log" below). Tweakpane is a quick way to build parameter panels.
+- **Export**: WebCodecs `VideoEncoder` / `AudioEncoder` + an MP4 muxer (Mediabunny, successor to mp4-muxer — verify current name/API). Fallback: PNG frame sequence + ffmpeg via a small Node CLI (Puppeteer drives the same renderer).
+- **Tests**: Vitest, focused on parser and timing math.
+- **Fonts**: bundle Noto Sans, Noto Sans JP, Noto Sans Thai, plus 2–3 OFL display/handwritten fonts.
+- Alternative considered: **Remotion** (React-based video framework). Great developer experience but adds React and its own license terms. Revisit only if the custom exporter becomes painful.
+
+---
+
+## 3. Repo layout
+
+```
+finroll/
+  CLAUDE.md            # short: conventions + "read PLAN.md first"
+  PLAN.md
+  ASSETS.md            # license of every bundled font/texture
+  src/
+    core/              # NO DOM access in here
+      svp/             # types.ts, parse.ts, resolve.ts
+      timeline.ts      # Song model, tempo map, blick <-> seconds
+      pitch/           # sidecar.ts, tracked.ts (YIN/pYIN), reconstruct.ts
+      audio/           # offline feature extraction (RMS, onsets, bands)
+      sections.ts      # section detection + user markers
+    render/
+      engine.ts        # render(ctx, song, settings, t) — pure
+      camera.ts
+      director.ts      # schedules camera moves / scene changes
+      rng.ts           # seeded RNG (Math.random is banned in render/)
+      layers/          # background, grid, notes, pitchLine, lyrics,
+                       # paramFx, particles, overlays, post
+      themes/          # presets = layer stacks + params (JSON)
+    ui/                # app shell, file loading, timeline, panels
+    export/            # WebCodecs exporter, frame loop, progress
+  tools/
+    sv-export-pitch.js # SynthV Studio script: dumps computed pitch
+    render-cli.ts      # headless fallback renderer (Puppeteer + ffmpeg)
+  fixtures/
+  tests/
+```
+
+---
+
+## 4. Input: the `.svp` format
+
+**Confirmed**
+
+- `.svp` is a JSON text file.
+- 1 quarter note = **705,600,000 blicks** (`SV.QUARTER` in the scripting API).
+
+**Expected structure (verify)** — SynthV Studio 2 may add fields. Parse permissively: ignore unknown keys, never crash on a missing optional key, and log warnings.
+
+- File may end with a trailing `\0` → strip before `JSON.parse`.
+- `time.tempo[]`: `{ position (blicks), bpm }` → piecewise tempo map. Blicks→seconds must integrate across tempo changes.
+- `time.meter[]`: `{ index (measure), numerator, denominator }` → bar/beat grid.
+- `library[]`: reusable note groups `{ uuid, name, notes[], parameters{} }`.
+- `tracks[]`: `{ name, dispColor, dispOrder, mixer{ mute, solo, gainDecibel }, mainGroup{ notes[], parameters{} }, mainRef{ blickOffset, pitchOffset, voice{}, database{ name, language } }, groups[]{ groupID, blickOffset, pitchOffset, ... } }`
+  - Resolve every group reference: note time += `blickOffset`, note pitch += `pitchOffset` (semitones). Skip instrumental/audio groups.
+- Note: `{ onset, duration, lyrics, phonemes, pitch (MIDI number), detune (cents), attributes{} }`
+  - Lyric `"-"` = continuation of the previous syllable (melisma) → draw as a tail of the previous lyric, not as text. Handle breath notes and empty lyrics gracefully.
+- Parameters: `{ mode, points: [b0, v0, b1, v1, ...] }` (flat array). Likely keys: `pitchDelta` (cents), `vibratoEnv`, `loudness` (dB), `tension`, `breathiness`, `voicing`, `gender`, `toneShift`. Implement linear and cubic interpolation; check which `mode` values appear.
+- `dispColor`: hex string, possibly with an alpha byte (verify) → default track color.
+- Markers/sections may exist somewhere in the file (verify).
+- Reference for edge cases: **LibreSVIP** (MIT, Python) has an SVP model. Read it to confirm field meanings; don't vendor it.
+
+**Output of this stage: a normalized `Song`**
+
+```ts
+type Song = {
+  tempo: TempoMap;
+  meter: Meter[];
+  durationSec: number;
+  tracks: Track[];
+  markers: Marker[]; // sections, §6
+};
+type Track = {
+  id: string;
+  name: string;
+  color: string;
+  voiceName: string;
+  language: string;
+  visible: boolean;
+  notes: Note[]; // sorted by t0, times in SECONDS
+  pitch?: PitchCurve; // cents sampled at e.g. 200 Hz, NaN = unvoiced
+  pitchSource?: 'sidecar' | 'tracked' | 'reconstructed';
+  params: Partial<Record<ParamName, Curve>>;
+  audio?: AudioFeatures; // if a stem is provided
+};
+type Note = {
+  t0: number;
+  t1: number;
+  midi: number;
+  detune: number;
+  lyric: string;
+  phonemes: string;
+  isContinuation: boolean;
+};
+```
+
+---
+
+## 5. The pitch curve (the hero visual)
+
+The file stores only the user's pitch **deviation** (`pitchDelta`), not the final pitch SynthV sings — the automatic pitch is generated by the engine. Final curve on SV's piano roll ≈ note pitch + automatic pitch + pitchDelta. Support three sources, best first, and show a badge in the UI saying which one is active.
+
+1. **Sidecar from SynthV (most accurate).** `tools/sv-export-pitch.js` is a SynthV Studio script that loops over tracks/groups and calls `SV.getComputedPitchForGroup(groupRef, blickStart, blickInterval, numFrames)` at ~5 ms steps, producing JSON `{ trackName, groupUuid, blickStart, blickInterval, values[] }`.
+   - The script API may not have file I/O (verify). Fallback: put the JSON on the clipboard (`SV.setHostClipboard`, verify) or show it in a dialog text box; the app accepts paste or a `.json` drop.
+   - Also check `SV.getComputedAttributesForGroup(group)` — may give per-note timing/phoneme data useful for karaoke timing (verify what it returns).
+   - Verify the script works in SV2 Pro and when SV runs as a plugin.
+2. **Tracked from audio (no SynthV needed).** User drops a solo vocal stem per track; run YIN/pYIN (classical DSP, not a neural network) in a Web Worker → cents curve + voicing + RMS. Snap octave errors toward the nearest note's pitch.
+3. **Reconstructed fallback.** Notes + cosine glide (~60–120 ms) between adjacent notes + `pitchDelta` + light default vibrato on notes > 400 ms. Label as "approximate".
+
+---
+
+## 6. Timing, audio, sections
+
+- Global **sync offset** slider (ms) + "align to first vocal onset" helper — exports from Logic/SV can include lead-in silence.
+- Audio: full mix required for export; per-track vocal stems optional.
+- **Offline feature extraction on load** (OfflineAudioContext + worker): per-frame RMS (mix + each stem), onset strength, ~8 spectrum bands. Store as Float32Arrays indexed by frame. Never read a live AnalyserNode inside `render()` — that would break determinism.
+- Beat grid comes free from the tempo map.
+- **Sections**: SV markers if present; else heuristic (vocal gaps > 1 bar, 8-bar blocks, energy jumps). User can add/move/delete markers on the timeline.
+
+---
+
+## 7. Rendering system
+
+### 7.1 Engine contract
+
+- `render(ctx, song, settings, t)` is **pure**: same inputs → same pixels. Seeded RNG only, no `Date.now`, no `Math.random`.
+- Export loop: `t = frameIndex / fps`.
+- Performance: per-track note index + binary search for the visible window; cache `Path2D` per pitch segment; offscreen canvas for static layers (grid, background); draw only what's on screen.
+
+### 7.2 Layers (mix-and-match = diversity)
+
+Each layer: `{ id, schema (params with defaults/ranges), draw(ctx, frame) }`. `frame` carries `t`, beat phase, current section, camera, song, audio features. A **theme** = ordered layer list + params + palette, saved as JSON.
+
+- **Background**: solid · gradient (beat-pulsed) · user image/video (blur, parallax, Ken Burns) · animated noise · starfield · water caustics.
+- **Grid**: piano keys + lanes · bar lines · beat ticks. Styles: classic, minimal dots, staff lines, none.
+- **Notes**: rounded bars · outlines · glowing pills · bubbles · blocks. On-hit effects: flash, squash, ripple, sparkle. Fill-as-sung progress.
+- **Pitch line**: crisp stroke · neon glow · calligraphy (width = loudness) · ribbon (thickness = breathiness, jitter = tension) · comet head with fading trail. Per-track colors. Vibrato segments highlighted.
+- **Lyrics**: labels on notes · karaoke line with per-syllable wipe · kinetic big-word-per-note · subtitle bar. Melisma `"-"` renders as a stretched underline.
+- **Parameter FX (tuning showcase)**: breathiness → mist particles near the line · tension → edge glow/jitter · gender/toneShift → hue shift · loudness → line width · vibrato → shimmer. Optional "show tuning" ghost curve for `pitchDelta`.
+- **Particles**: onset bursts · high-note sparkle · ambient bubbles/dust.
+- **Overlays**: title card · credits · progress bar · section labels · channel mascot/watermark · singer name tags for duets.
+- **Post**: fake bloom (blurred copy, additive) · vignette · film grain · chromatic aberration · scanlines · color grade.
+
+### 7.3 Camera & director
+
+- Camera modes: fixed scroll (classic) · follow-pitch (smoothed vertical tracking with a deadzone) · zoom-punch on high notes/long holds · slow drift.
+- Orientation: horizontal scroll (16:9) **and** vertical falling/rising notes (9:16, important for Shorts).
+- **Director**: given sections + `settings.variety` (0–1) + seed, schedules camera changes and theme variants per section, with eased transitions (crossfade, wipe, zoom-through) landing on downbeats. Deterministic.
+
+### 7.4 Starter themes (presets)
+
+1. **Classic Roll** — SynthV-style piano roll, clean pitch line, lyrics on notes. Baseline.
+2. **Neon Night** — dark, glowing pills + bloom, beat-pulsed grid.
+3. **Karaoke Pop** — big per-syllable wipe lyrics, pitch ribbon beneath, bright palette.
+4. **Ink & Paper** — paper texture, calligraphy pitch line, handwritten lyric font, grain.
+5. **Duet Lanes** — two singers in split lanes, overlap glow on harmonies, name tags, call/response highlight. _(Owner makes a lot of duets — prioritize.)_
+6. **Orbit** — chromatic circle: pitch = angle, time = spiral, notes as orbs. Abstract and loopable.
+7. **Aquarium** — owner's channel brand (blue fish + fermata): notes as bubbles, pitch line as a swimming fish's trail, caustics background, final held note gets a fermata mark.
+8. **Tuning X-Ray** — default vs tuned pitch (`pitchDelta` ghost), parameter lanes as mini graphs along the bottom. For tuning-showcase videos.
+
+---
+
+## 8. Viewer-enjoyment rules (bake into defaults)
+
+- **Hook**: Shorts mode suggests a start point — the window with the best mix of pitch range × note density × energy. User can override. The first frame must already be moving.
+- **Safe zones**: toggleable 9:16 overlay showing where YouTube Shorts UI sits (bottom caption/buttons, right rail). Keep lyrics and the pitch head out of them.
+- **One focal point**: the current note / pitch head is always the brightest, most saturated thing on screen.
+- **Motion follows music**: movements land on beats or notes; nothing drifts at random.
+- **Variety on a schedule**: something changes at each section boundary (camera, palette, layer) — roughly every 8–16 bars.
+- **Payoffs**: special effects for the highest note, long holds, and the final note.
+- **Readability**: lyric size ≥ ~5% of frame height in 9:16; palette contrast check.
+- **Loop-friendly ending**: optional outro that eases back toward the opening frame.
+- **Credits** auto-filled from track voice names + user fields, matching the owner's channel style (lowercase `role ⟡ name`).
+- Shorts can be up to 3 minutes, but default clip length to 30–60 s.
+
+---
+
+## 9. Milestones
+
+Each one ends with something the user can run and try.
+
+| #   | Milestone                                                                                                                   | Done when                                                                         |
+| --- | --------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| M0  | Scaffold: Vite + TS, lint/format, Vitest, CLAUDE.md, ASSETS.md, fixtures folder                                             | `npm run dev` shows a canvas with an aspect-ratio selector                        |
+| M1  | SVP parser → `Song`: tempo map (incl. tempo changes), group offsets, melisma flags; debug view (JSON tree, notes per track) | All fixtures parse with zero errors; user spot-checks 3 note times against SynthV |
+| M2  | Classic Roll + audio: load mix, play/pause/scrub, reconstructed pitch, sync offset                                          | Stays visibly in sync for a full song                                             |
+| M3  | Pitch sources: SynthV script + sidecar import; audio-tracked pitch from stems (worker); source badge                        | Sidecar curve matches SV's piano roll shape (user compares a screenshot)          |
+| M4  | Export: WebCodecs MP4 w/ audio at 1080×1920@60 and 1920×1080@30, progress + cancel; CLI fallback                            | A 60 s export plays in sync in VLC and uploads to YouTube fine                    |
+| M5  | Layer system + Neon Night, Karaoke Pop, Duet Lanes; preset save/load; parameter panel                                       | User can build a custom look and reload it                                        |
+| M6  | Camera, director, sections, transitions, Shorts hook finder, safe-zone overlay                                              | Auto-generated Short has scene changes on section boundaries                      |
+| M7  | Parameter FX, Tuning X-Ray, Ink & Paper, Orbit, Aquarium                                                                    | All 8 presets render and export                                                   |
+| M8  | Polish: 60 fps preview at 1080p on a laptop, title/credits cards, keyboard shortcuts, README with screenshots               | User makes a real video start-to-finish without help                              |
+
+Later: WebGL backend, desktop packaging (Tauri), batch CLI, OpenUtau `.ustx` / MIDI import.
+
+---
+
+## 10. Rules for Claude Code
+
+- **No generative AI in the product**: no AI image/video/voice/music generation features, and no AI-made bundled assets (backgrounds, icons, textures, fonts). Visuals are procedural or come from user-supplied/properly licensed assets (OFL fonts, CC0 textures), each listed in `ASSETS.md`.
+- Pitch tracking uses classical DSP (YIN/pYIN), not neural models.
+- `core/` has no DOM access; `render/` has no `Math.random` / `Date.now`.
+- Small commits. Each milestone summary says what changed, how to try it, and anything the user should understand about the code.
+- Don't silently guess format fields — update §4 when fixtures reveal the truth.
+
+---
+
+## 11. Open questions for the user
+
+- The reference Short couldn't be viewed during planning. What did you like about it (scroll direction, lyric style, colors, pacing)? Use the answer to tune **Classic Roll**.
+- Browser app OK for now, or do you want a desktop app eventually?
+- Public release or private tool? (Affects README, license, and the disclosure note.)
+
+---
+
+## Decisions log
+
+- **M0 — UI framework: Preact.** Same JSX/hooks model as React (skills transfer, lots of learning material), ~4 KB, and plays well with TypeScript. Svelte was the other option; its compiler magic is nice but a little harder to reason about when debugging.
+- **M0 — Lint/format: ESLint (flat config, typescript-eslint) + Prettier.** ESLint also enforces the §10 rules mechanically: `Math.random`/`Date.now` are errors in `src/render/`, and DOM globals are errors in `src/core/`.

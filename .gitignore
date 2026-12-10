@@ -1,0 +1,8 @@
+node_modules/
+dist/
+coverage/
+.DS_Store
+*.log
+# Fixtures are the owner's real songs — keep them out of git.
+fixtures/*
+!fixtures/README.md
