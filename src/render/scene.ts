@@ -79,14 +79,16 @@ export function buildScene(
   visibleIds: ReadonlySet<string>,
   characters: ReadonlyMap<string, CharacterImage> = new Map(),
   headImage?: CharacterImage,
+  /** Better pitch lines per track id (from a vocal stem or SynthV itself). */
+  pitches: ReadonlyMap<string, { curve: PitchCurve; source: 'sidecar' | 'tracked' }> = new Map(),
 ): Scene {
   const visible = song.tracks.filter((t) => visibleIds.has(t.id));
   const colors = pickColors(visible);
   const tracks = visible.map((track, i): SceneTrack => ({
     track,
     color: colors[i]!,
-    pitch: track.pitch ?? reconstructPitch(track, song.durationSec),
-    pitchSource: track.pitchSource ?? 'reconstructed',
+    pitch: pitches.get(track.id)?.curve ?? track.pitch ?? reconstructPitch(track, song.durationSec),
+    pitchSource: pitches.get(track.id)?.source ?? track.pitchSource ?? 'reconstructed',
     maxNoteLen: track.notes.reduce((m, n) => Math.max(m, n.t1 - n.t0), 0),
     syllableStarts: Float64Array.from(
       track.notes.filter((n: Note) => n.lyricKind !== 'melisma'),

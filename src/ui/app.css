@@ -459,3 +459,25 @@ button.primary {
   font-size: 12px;
   color: var(--muted);
 }
+
+.row-end {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.badge.src-sidecar {
+  background: #00a95c;
+  color: #fff;
+}
+.badge.src-tracked {
+  background: #0078bf;
+  color: #fff;
+}
+.vocal-help summary {
+  cursor: pointer;
+  color: var(--text);
+}
+.vocal-help p {
+  margin: 6px 0;
+}

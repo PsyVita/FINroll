@@ -34,6 +34,13 @@ FINroll runs entirely in your browser. Your project and audio files are read loc
 
 Tested with projects saved by Synthesizer V Studio 2 (file version 204).
 
+## Detailed pitch lines
+
+The `.svp` file doesn't contain the curve SynthV draws (the engine makes it), so by default FINroll guesses it from the notes. For the real line:
+
+- **From SynthV (exact):** download `finroll-export-pitch.js` from the app (sidebar → Tracks → "Make the pitch lines match SynthV"), put it in SynthV's scripts folder, run _FINroll → Export pitch for FINroll_, then press ⌘V / Ctrl+V in FINroll.
+- **From audio:** export each singer's vocal on its own and click **Vocal…** next to that track. FINroll finds the pitch with the YIN algorithm (classic signal processing, no AI).
+
 ## Roadmap
 
 | Milestone | What you get                                                              | Status                       |

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { ASPECT_PRESETS, getAspect, type AspectId } from '../core/aspect';
 import { formatTime } from '../core/music';
+import type { PitchCurve } from '../core/pitch/curve';
+import { isSidecar, sidecarCurves } from '../core/pitch/sidecar';
 import { loadSvp, SvpParseError, type LoadResult } from '../core/svp';
 import type { CameraMode } from '../render/camera';
 import { FONT } from '../render/riso';
@@ -10,12 +12,17 @@ import type { LyricStyle } from '../render/lyrics';
 import { buildScene, type CharacterImage } from '../render/scene';
 import logoMark from '../assets/logo-mark.svg';
 import { DebugView } from './DebugView';
+import { trackStemPitch } from './stemPitch';
 import { ExportPanel } from './ExportPanel';
 import { Player } from './player';
 import { Stage } from './Stage';
 import { Transport } from './Transport';
 
 type Loaded = { fileName: string; result: LoadResult };
+type TrackPitch = { curve: PitchCurve; source: 'sidecar' | 'tracked' };
+
+/** Where each track's pitch line comes from, as shown next to the track. */
+const SOURCE_LABEL = { sidecar: 'SynthV', tracked: 'vocal', reconstructed: 'notes' } as const;
 type View = 'preview' | 'debug';
 
 const AUDIO_EXT = /\.(wav|mp3|m4a|aac|flac|ogg|opus|aif|aiff)$/i;
@@ -56,11 +63,14 @@ export function App() {
   const [danceStyle, setDanceStyle] = useState<DanceStyle>('auto');
   const [characters, setCharacters] = useState<Map<string, CharacterImage>>(new Map());
   const [headImage, setHeadImage] = useState<CharacterImage | undefined>(undefined);
+  // Detailed pitch lines per track id: tracked from a vocal stem, or pasted from SynthV.
+  const [pitches, setPitches] = useState<Map<string, TrackPitch>>(new Map());
+  const [info, setInfo] = useState<string | null>(null);
 
   const song = loaded?.result.song ?? null;
   const scene = useMemo(
-    () => (song ? buildScene(song, visibleIds, characters, headImage) : null),
-    [song, visibleIds, characters, headImage],
+    () => (song ? buildScene(song, visibleIds, characters, headImage, pitches) : null),
+    [song, visibleIds, characters, headImage, pitches],
   );
   const aspect = getAspect(aspectId);
 
@@ -102,9 +112,12 @@ export function App() {
         setLoaded({ fileName: file.name, result });
         setCharacters(new Map());
         setHeadImage(undefined);
+        setPitches(new Map());
         setVisibleIds(new Set(result.song.tracks.filter((t) => t.visible).map((t) => t.id)));
         setSyncOffsetMs(Number(storage.get(`finroll:offset:${file.name}`) ?? 0) || 0);
         player.seek(0);
+      } else if (file.name.toLowerCase().endsWith('.json')) {
+        loadSidecarText(await file.text());
       } else if (AUDIO_EXT.test(file.name) || file.type.startsWith('audio/')) {
         setBusy(`Decoding ${file.name}…`);
         await player.load(await file.arrayBuffer());
@@ -177,6 +190,67 @@ export function App() {
     },
     [player],
   );
+
+  /** Apply SynthV's own pitch lines (from the export script's JSON). */
+  function loadSidecarText(text: string): boolean {
+    let data: unknown;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      return false;
+    }
+    if (!isSidecar(data)) return false;
+    if (!song) {
+      setError('Open the .svp first, then paste the pitch from SynthV.');
+      return true;
+    }
+    const curves = sidecarCurves(data, song.tempo, song.durationSec);
+    const next = new Map(pitches);
+    for (const [id, curve] of curves) next.set(id, { curve, source: 'sidecar' });
+    setPitches(next);
+    setError(null);
+    setInfo(
+      `Loaded SynthV's pitch lines for ${curves.size} track(s).` +
+        (data.pending
+          ? ` ${data.pending} part(s) were still computing in SynthV: wait for the lines to appear there and export again.`
+          : ''),
+    );
+    return true;
+  }
+
+  async function setVocalStem(trackId: string, file: File) {
+    const track = song?.tracks.find((t) => t.id === trackId);
+    if (!track) return;
+    setBusy(`Finding the pitch in ${file.name}…`);
+    try {
+      const curve = await trackStemPitch(file, track.notes);
+      setPitches((prev) => new Map(prev).set(trackId, { curve, source: 'tracked' }));
+      setInfo(`Pitch line for ${track.name} now follows ${file.name}.`);
+    } catch (err) {
+      setError(`Could not analyse ${file.name}: ${(err as Error).message}`);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  // ⌘V / Ctrl+V anywhere: accept the JSON copied by the SynthV script.
+  const sidecarRef = useRef(loadSidecarText);
+  sidecarRef.current = loadSidecarText;
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const el = e.target as HTMLElement;
+      if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') return;
+      const text = e.clipboardData?.getData('text') ?? '';
+      if (text.includes('finroll-pitch') && sidecarRef.current(text)) e.preventDefault();
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, []);
+  useEffect(() => {
+    if (!info) return;
+    const id = setTimeout(() => setInfo(null), 8000);
+    return () => clearTimeout(id);
+  }, [info]);
 
   /** Decodes a picture once, so drawing it every frame is cheap. */
   async function readPicture(file: File): Promise<CharacterImage | null> {
@@ -256,6 +330,7 @@ export function App() {
       </header>
       {error && <div class="error">⚠ {error}</div>}
       {busy && <div class="notice">{busy}</div>}
+      {info && !busy && <div class="notice">{info}</div>}
 
       {view === 'debug' && loaded ? (
         <main class="page">
@@ -398,13 +473,41 @@ export function App() {
                           <span class="swatch" style={{ background: st?.color ?? 'transparent' }} />
                           <span class="tname">{t.name}</span>
                         </label>
+                        <span class="row-end">
+                          <span class={`badge src-${st?.pitchSource ?? 'reconstructed'}`}>
+                            {SOURCE_LABEL[st?.pitchSource ?? 'reconstructed']}
+                          </span>
+                          <FileButton
+                            label="Vocal…"
+                            small
+                            accept="audio/*,.wav,.mp3,.m4a,.flac"
+                            onFile={(f) => void setVocalStem(t.id, f)}
+                          />
+                        </span>
                       </li>
                     );
                   })}
                 </ul>
-                <p class="hint">
-                  Pitch line: <span class="badge">approximate</span>, rebuilt from the notes
-                </p>
+                <details class="hint vocal-help">
+                  <summary>Make the pitch lines match SynthV</summary>
+                  <p>
+                    The <span class="badge src-reconstructed">notes</span> line is a guess from the
+                    notes. For the real line, use one of these:
+                  </p>
+                  <p>
+                    <strong>From SynthV (exact):</strong>{' '}
+                    <a href="./finroll-export-pitch.js" download>
+                      download the FINroll script
+                    </a>
+                    , put it in SynthV's scripts folder (Scripts → Open Scripts Folder, then
+                    Rescan), run <em>FINroll → Export pitch for FINroll</em>, then press ⌘V / Ctrl+V
+                    here.
+                  </p>
+                  <p>
+                    <strong>From audio:</strong> export each singer's vocal on its own from SynthV
+                    and click <em>Vocal…</em> next to that track.
+                  </p>
+                </details>
               </section>
             )}
 
